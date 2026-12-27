@@ -942,10 +942,11 @@ object AdBlock {
     /** Blocker page returned for blocked main-frame navigations. */
     fun blockedPageHtml(url: String): String =
         "<!DOCTYPE html><html><head><meta name='viewport' content='width=device-width,initial-scale=1'><style>body{font-family:sans-serif;background:#fff;color:#222;display:flex;min-height:100vh;align-items:center;justify-content:center;margin:0;padding:24px;text-align:center}div{max-width:420px}h2{margin:0 0 12px}p{color:#666;font-size:14px;word-break:break-all}</style></head><body><div><h2>Page blocked</h2><p>This page was blocked by your ad blocker.</p><p>$url</p></div></body></html>"
+}
 
-    // --------------------------------------------------------------------- scriptlet runtime
+// --------------------------------------------------------------------- scriptlet runtime
 
-    private fun jsArg(a: String, rawValue: Boolean = false): String {
+private fun jsArg(a: String, rawValue: Boolean = false): String {
         val s = a.trim()
         if (s.length >= 2 && s.startsWith("/") && s.lastIndexOf('/') > 0) {
             val last = s.lastIndexOf('/')
@@ -958,39 +959,39 @@ object AdBlock {
             return JSONObject.quote(s.substring(1, s.length - 1))
         }
         return JSONObject.quote(s)
-    }
+}
 
-    private fun buildScriptletJs(rules: List<ScriptletRule>): String {
-        if (rules.isEmpty()) return ""
-        val calls = StringBuilder()
-        for (r in rules) {
-            val name = when (r.name.lowercase()) {
-                "set", "set-constant", "trusted-set-constant" -> "setConst"
-                "aopr", "abort-on-property-read" -> "aopr"
-                "aopw", "abort-on-property-write" -> "aopw"
-                "nostif", "no-setTimeout-if" -> "nostif"
-                "nosiif", "no-setInterval-if" -> "nosiif"
-                "nowoif", "no-window-open-if" -> "nowoif"
-                "nowebrtc" -> "nowebrtc"
-                "prevent-fetch", "no-fetch-if" -> "noFetchIf"
-                "no-xhr-if" -> "noXhrIf"
-                "ra", "remove-attr" -> "removeAttr"
-                "rmnt", "remove-node-text" -> "removeNodeText"
-                "set-cookie", "cookie-remover" -> "cookieRemover"
-                "json-prune", "trusted-json-prune" -> "jsonPrune"
-                "aeld", "addEventListener-defuser" -> "aeld"
-                "noeval" -> "noeval"
-                "noeval-if" -> "noevalIf"
-                else -> null
-            } ?: continue
-            val args = r.args.joinToString(",") { jsArg(it) }
-            calls.append("try{__zp.").append(name).append("(").append(args).append(")}catch(e){}\n")
-        }
-        if (calls.isEmpty()) return ""
-        return "(function(){try{\n" + SCRIPTLET_RUNTIME + "\n" + calls + "}catch(e){}})();"
+private fun buildScriptletJs(rules: List<ScriptletRule>): String {
+    if (rules.isEmpty()) return ""
+    val calls = StringBuilder()
+    for (r in rules) {
+        val name = when (r.name.lowercase()) {
+            "set", "set-constant", "trusted-set-constant" -> "setConst"
+            "aopr", "abort-on-property-read" -> "aopr"
+            "aopw", "abort-on-property-write" -> "aopw"
+            "nostif", "no-setTimeout-if" -> "nostif"
+            "nosiif", "no-setInterval-if" -> "nosiif"
+            "nowoif", "no-window-open-if" -> "nowoif"
+            "nowebrtc" -> "nowebrtc"
+            "prevent-fetch", "no-fetch-if" -> "noFetchIf"
+            "no-xhr-if" -> "noXhrIf"
+            "ra", "remove-attr" -> "removeAttr"
+            "rmnt", "remove-node-text" -> "removeNodeText"
+            "set-cookie", "cookie-remover" -> "cookieRemover"
+            "json-prune", "trusted-json-prune" -> "jsonPrune"
+            "aeld", "addEventListener-defuser" -> "aeld"
+            "noeval" -> "noeval"
+            "noeval-if" -> "noevalIf"
+            else -> null
+        } ?: continue
+        val args = r.args.joinToString(",") { jsArg(it) }
+        calls.append("try{__zp.").append(name).append("(").append(args).append(")}catch(e){}\n")
     }
+    if (calls.isEmpty()) return ""
+    return "(function(){try{\n" + SCRIPTLET_RUNTIME + "\n" + calls + "}catch(e){}})();"
+}
 
-    private val SCRIPTLET_RUNTIME = """
+private val SCRIPTLET_RUNTIME = """
 var __zp=(function(){
 function toConst(v){if(v==='undefined')return undefined;if(v==='null')return null;if(v==='true')return true;if(v==='false')return false;
 if(typeof v==='string'){if(v==='noopFunc')return function(){};if(v==='trueFunc')return function(){return true};if(v==='falseFunc')return function(){return false};
@@ -1082,4 +1083,3 @@ return {
 };
 })();
 """
-}
