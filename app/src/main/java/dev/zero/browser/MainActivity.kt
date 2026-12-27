@@ -351,6 +351,7 @@ class MainActivity : Activity() {
             }
             override fun onHideCustomView() = hideVideo()
         }
+        w.setOnLongClickListener { longPress(w) }
         w.setDownloadListener { url, agent, disposition, mime, _ -> download(url, agent, disposition, mime) }
     }
 
@@ -383,6 +384,56 @@ class MainActivity : Activity() {
 
     private fun screen(title: String) =
         startActivity(Intent(this, ScreenActivity::class.java).putExtra("title", title))
+
+    private fun longPress(w: WebView): Boolean {
+        val hit = w.hitTestResult
+        when (hit.type) {
+            WebView.HitTestResult.SRC_ANCHOR_TYPE -> contextMenu(hit.extra, null)
+            WebView.HitTestResult.IMAGE_TYPE -> contextMenu(null, hit.extra)
+            WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE -> {
+                val handler = Handler(Looper.getMainLooper()) { contextMenu(it.data.getString("url"), hit.extra); true }
+                w.requestFocusNodeHref(handler.obtainMessage())
+            }
+            else -> return false
+        }
+        return true
+    }
+
+    private fun contextMenu(link: String?, image: String?) {
+        lateinit var dialog: Dialog
+        val actions = mutableMapOf<String, () -> Unit>("Page info" to { pageInfo() })
+        if (link != null) {
+            actions["Open in background"] = { val current = web; newTab(link); web = current; render() }
+            actions["Open in new tab"] = { newTab(link) }
+            actions["Copy link"] = {
+                (getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager)
+                    .setPrimaryClip(android.content.ClipData.newPlainText("url", link))
+            }
+            actions["Share"] = {
+                startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, link), "Share"))
+            }
+        }
+        if (image != null) {
+            actions["View image"] = { open(image) }
+            actions["Download image"] = { download(image, web.settings.userAgentString, null, null) }
+        }
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; background = round(-1, 24); setPadding(0, dp(8), 0, dp(8))
+        }
+        contextItems.forEach { (name, icon) ->
+            val action = actions[name]
+            box.addView(label(name, 15f).apply {
+                setCompoundDrawablesRelativeWithIntrinsicBounds(icon, 0, 0, 0); compoundDrawablePadding = dp(20)
+                if (action == null) alpha = .35f else setOnClickListener { dialog.dismiss(); action() }
+            }, -1, dp(48))
+        }
+        dialog = Dialog(this)
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
+        dialog.setContentView(ScrollView(this).apply { addView(box) })
+        dialog.window?.setBackgroundDrawableResource(android.R.color.transparent)
+        dialog.show()
+        dialog.window?.setLayout(dp(260), -2)
+    }
 
     private fun library(tab: String) =
         startActivityForResult(Intent(this, LibraryActivity::class.java).putExtra("tab", tab), 3)
@@ -423,7 +474,7 @@ class MainActivity : Activity() {
                     Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, web.url), "Share"))
             })
         listOf("Downloads", "Settings", "User-agent", "Ad blocking", "Customize menu").forEach { actions[it] = { screen(it) } }
-        val items = menuItems.map { (name, icon) -> Item(name, icon, actions[name]) }
+        val items = orderedMenu().map { (name, icon) -> Item(name, icon, actions[name]) }
         val width = resources.displayMetrics.widthPixels
         val pages = LinearLayout(this)
         items.chunked(10).forEach { page ->
@@ -433,17 +484,28 @@ class MainActivity : Activity() {
                 cell.addView(ImageView(this).apply { setImageResource(item.icon) }, dp(28), dp(28))
                 cell.addView(label(item.name, 11f).apply { gravity = Gravity.CENTER; setPadding(0, dp(6), 0, 0) })
                 if (item.action == null) cell.alpha = .35f
-                else cell.setOnClickListener { dialog.dismiss(); item.action.invoke() }
+                cell.setOnClickListener { item.action?.let { dialog.dismiss(); it() } }
                 grid.addView(cell, ViewGroup.LayoutParams(width / 5, dp(88)))
             }
             pages.addView(grid, width, -2)
         }
         val scroller = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(pages) }
-        scroller.setOnTouchListener { _, e ->
-            if (e.action == MotionEvent.ACTION_UP) scroller.post {
-                scroller.smoothScrollTo((scroller.scrollX + width / 2) / width * width, 0)
-            }
-            false
+        var page = 0
+        var startX = -1f
+        val swipe = View.OnTouchListener { _, e ->
+            if (startX < 0 || e.action == MotionEvent.ACTION_DOWN) startX = e.rawX
+            if (e.action == MotionEvent.ACTION_UP) {
+                val moved = e.rawX - startX
+                startX = -1f
+                if (moved < -dp(40)) page++ else if (moved > dp(40)) page--
+                page = page.coerceIn(0, pages.childCount - 1)
+                scroller.post { scroller.smoothScrollTo(page * width, 0) }
+                Math.abs(moved) > dp(40)
+            } else false
+        }
+        scroller.setOnTouchListener(swipe)
+        for (i in 0 until pages.childCount) (pages.getChildAt(i) as GridLayout).let { g ->
+            for (j in 0 until g.childCount) g.getChildAt(j).setOnTouchListener(swipe)
         }
         val content = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(0, dp(20), 0, dp(8)) }
         content.addView(scroller)

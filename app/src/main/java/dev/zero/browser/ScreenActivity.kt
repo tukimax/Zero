@@ -7,6 +7,7 @@ import android.os.Bundle
 import android.text.*
 import android.text.style.ForegroundColorSpan
 import android.text.style.RelativeSizeSpan
+import android.view.DragEvent
 import android.view.Gravity
 import android.view.View
 import android.widget.*
@@ -19,7 +20,7 @@ val engines = linkedMapOf(
 /* >sub-layar  @berfungsi  ?toggle mati  !toggle nyala  #judul  Nama~Nilai  (lainnya: belum berfungsi) */
 private val screens = mapOf(
     "Settings" to ">General|>Customization|>Privacy|>Advanced|>Scripts",
-    "General" to "Sync|>User-agent|@Clear data|>Ad blocking|>Site configuration|>Password manager|>Night mode|>Reader mode|>Toolbar settings|>Customize menu|>Customize context menu|Language~System|@Homepage|>Search settings|@Orientation|Download location~/sdcard/Download|Download manager~System download manager|External video player~System sharing|@Clear data on exit|>Font|>Gestures|@Import/export bookmarks|Import data|Export data~Bookmarks, settings, scripts and ad filters|@Restore tabs on startup|@Show toast to undo closing tab|@Set as default browser",
+    "General" to ">User-agent|@Clear data|>Ad blocking|>Site configuration|>Password manager|>Night mode|>Reader mode|>Toolbar settings|>Customize menu|>Customize context menu|Language~System|@Homepage|>Search settings|@Orientation|Download location~/sdcard/Download|Download manager~System download manager|External video player~System sharing|@Clear data on exit|>Font|>Gestures|@Import/export bookmarks|Import data|Export data~Bookmarks, settings, scripts and ad filters|@Restore tabs on startup|@Show toast to undo closing tab|@Set as default browser",
     "Search settings" to "@Search engine|@Search suggestions|Search toolbar~Enabled",
     "Privacy" to "!Do not track|?Disable WebRTC|?Do not sell or share data",
     "Advanced" to "?Enable force zoom|?Show sniffer button automatically|?Enable webpage debugging|?Disable Custom Tabs|Ignore SSL certificate warnings~Connection may be insecure",
@@ -54,7 +55,8 @@ class ScreenActivity : Activity() {
         when (title0) {
             "Customization" -> customization(root)
             "Downloads" -> downloads(root)
-            "Customize menu" -> menuItems.forEach { (name, icon) -> add(name, icon, false) }
+            "Customize menu" -> customizeMenu()
+            "Customize context menu" -> contextItems.forEach { (name, icon) -> add(name, icon, false, R.drawable.i_on) }
             else -> screens[title0]?.split("|")?.forEach { row(it) }
         }
         setContentView(root)
@@ -171,6 +173,36 @@ class ScreenActivity : Activity() {
         show("Logo")
         root.addView(options, -1, dp(60))
         root.addView(strip(tabs.keys.toList()) { show(it) })
+    }
+
+    private fun customizeMenu() {
+        list.removeAllViews()
+        add("Tahan lalu geser untuk mengurutkan  •  ketuk di sini untuk RESET") {
+            store.edit().remove("menu").apply(); customizeMenu()
+        }
+        val names = orderedMenu().map { it.first }.toMutableList()
+        val icons = menuItems.toMap()
+        val width = resources.displayMetrics.widthPixels / 5
+        val grid = GridLayout(this).apply { columnCount = 5 }
+        names.forEach { name ->
+            val cell = label(name, 11f).apply {
+                gravity = Gravity.CENTER_HORIZONTAL; setPadding(dp(2), dp(8), dp(2), 0)
+                setCompoundDrawablesWithIntrinsicBounds(0, icons[name]!!, 0, 0); compoundDrawablePadding = dp(6)
+                setOnLongClickListener { startDragAndDrop(null, View.DragShadowBuilder(this), name, 0); true }
+                setOnDragListener { _, event ->
+                    val from = event.localState as? String
+                    if (event.action == DragEvent.ACTION_DROP && from != null && from != name) {
+                        val to = names.indexOf(name)
+                        names.remove(from); names.add(to, from)
+                        store.edit().putString("menu", names.joinToString(",")).apply()
+                        post { customizeMenu() }
+                    }
+                    true
+                }
+            }
+            grid.addView(cell, android.view.ViewGroup.LayoutParams(width, dp(84)))
+        }
+        list.addView(grid)
     }
 
     private fun downloads(root: LinearLayout) {

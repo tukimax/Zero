@@ -46,3 +46,16 @@ val menuItems = listOf(
     "Read aloud" to R.drawable.i_aloud, "Orientation" to R.drawable.i_rotate, "Ad blocking" to R.drawable.i_block,
     "Mark as ad" to R.drawable.i_pencil, "Text size" to R.drawable.i_textsize, "Clear data" to R.drawable.i_trash,
     "Share" to R.drawable.i_share, "Customize menu" to R.drawable.i_apps)
+
+fun Context.orderedMenu(): List<Pair<String, Int>> {
+    val saved = getSharedPreferences("zero", Context.MODE_PRIVATE).getString("menu", "")!!.split(",")
+    return menuItems.sortedBy { saved.indexOf(it.first).let { i -> if (i < 0) 999 else i } }
+}
+
+val contextItems = listOf(
+    "Open in background" to R.drawable.i_bgtab, "Open in new tab" to R.drawable.i_newtab,
+    "View image" to R.drawable.i_eye, "Download image" to R.drawable.i_download,
+    "Share image" to R.drawable.i_share, "Picture mode" to R.drawable.i_image,
+    "Page info" to R.drawable.i_info, "Mark as ad" to R.drawable.i_block,
+    "Select text" to R.drawable.i_select, "Scan QR code" to R.drawable.i_qr,
+    "Copy link" to R.drawable.i_link, "Share" to R.drawable.i_share)
