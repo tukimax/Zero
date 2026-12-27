@@ -9,9 +9,9 @@ import android.widget.*
 
 fun Context.dp(v: Int) = (v * resources.displayMetrics.density).toInt()
 
-fun Context.round(color: Int, radius: Int, stroke: Boolean = false) = GradientDrawable().apply {
+fun Context.round(color: Int, radius: Int, stroke: Boolean = false, line: Int = 0xFFBBBBBB.toInt()) = GradientDrawable().apply {
     setColor(color); cornerRadius = dp(radius).toFloat()
-    if (stroke) setStroke(dp(1), 0xFFBBBBBB.toInt())
+    if (stroke) setStroke(dp(if (line == 0xFFBBBBBB.toInt()) 1 else 2), line)
 }
 
 fun Context.icon(res: Int, click: () -> Unit) = ImageView(this).apply {

@@ -7,6 +7,7 @@ import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.net.Uri
 import android.os.*
+import android.text.InputType
 import android.text.TextUtils
 import android.view.*
 import android.view.inputmethod.EditorInfo
@@ -19,7 +20,8 @@ class MainActivity : Activity() {
     private lateinit var web: WebView
     private lateinit var holder: FrameLayout
     private lateinit var home: LinearLayout
-    private lateinit var address: EditText
+    private lateinit var address: TextView
+    private lateinit var reload: View
     private lateinit var progress: ProgressBar
     private lateinit var count: TextView
     private var upload: ValueCallback<Array<Uri>>? = null
@@ -35,10 +37,13 @@ class MainActivity : Activity() {
             i
         }
         val top = LinearLayout(this)
-        address = input("Cari atau ketik URL").apply { background = null }
-        top.addView(icon(R.drawable.i_search) { focusAddress() }, dp(52), dp(52))
+        address = label("Homepage").apply {
+            setSingleLine(); ellipsize = TextUtils.TruncateAt.END; setOnClickListener { openSearch() }
+        }
+        top.addView(icon(R.drawable.i_search) { openSearch() }, dp(52), dp(52))
         top.addView(address, LinearLayout.LayoutParams(0, dp(52), 1f))
-        top.addView(icon(R.drawable.i_reload) { web.reload() }, dp(52), dp(52))
+        reload = icon(R.drawable.i_reload) { web.reload() }
+        top.addView(reload, dp(52), dp(52))
         root.addView(top)
         progress = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal)
         root.addView(progress, -1, dp(3))
@@ -49,7 +54,7 @@ class MainActivity : Activity() {
             setBackgroundColor(-1); isClickable = true; setPadding(dp(24), 0, dp(24), dp(80))
         }
         home.addView(ImageView(this).apply { setImageResource(R.drawable.logo) }, dp(96), dp(96))
-        val box = input("").apply { background = round(-1, 28, true); setPadding(dp(20), 0, dp(20), 0) }
+        val box = View(this).apply { background = round(-1, 28, true); setOnClickListener { openSearch() } }
         home.addView(box, LinearLayout.LayoutParams(-1, dp(52)).apply { topMargin = dp(24) })
         root.addView(holder, LinearLayout.LayoutParams(-1, 0, 1f))
 
@@ -58,8 +63,14 @@ class MainActivity : Activity() {
         add(icon(R.drawable.i_back) { goBack() })
         add(icon(R.drawable.i_forward) { if (web.canGoForward()) web.goForward() })
         add(icon(R.drawable.i_home) { goHome() })
-        count = label("1", 14f).apply { gravity = Gravity.CENTER; setOnClickListener { showTabs() } }
-        add(count)
+        count = label("1", 12f).apply {
+            gravity = Gravity.CENTER; setPadding(0, 0, 0, 0)
+            background = round(0, 5, true, 0xFF222222.toInt())
+        }
+        add(FrameLayout(this).apply {
+            addView(count, FrameLayout.LayoutParams(dp(22), dp(22), Gravity.CENTER))
+            setOnClickListener { showTabs() }
+        })
         add(icon(R.drawable.i_menu) { showMenu() })
         root.addView(bar)
         setContentView(root)
@@ -68,15 +79,69 @@ class MainActivity : Activity() {
 
     override fun onNewIntent(i: Intent) { super.onNewIntent(i); i.dataString?.let { newTab(it) } }
 
-    private fun input(hintText: String) = EditText(this).apply {
-        hint = hintText; textSize = 16f; setSingleLine(); setSelectAllOnFocus(true)
-        imeOptions = EditorInfo.IME_ACTION_GO
-        inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_URI
-        setOnEditorActionListener { v, _, _ -> open(v.text.toString()); v.text = if (v === address) v.text else ""; true }
+    private fun openSearch() {
+        val dialog = Dialog(this)
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
+        val page = web.tag == true
+        val url = if (page) web.url ?: "" else ""
+        val isSearch = engines.values.any { url.startsWith(it.substringBefore('?')) }
+        val query = if (isSearch) Uri.parse(url).getQueryParameter("q") ?: url else url
+        val input = EditText(this).apply {
+            hint = "Search"; textSize = 16f; background = null; gravity = Gravity.TOP
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
+            setRawInputType(InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI)
+            imeOptions = EditorInfo.IME_ACTION_GO
+            maxLines = 1; setHorizontallyScrolling(true)
+            setPadding(dp(12), dp(14), dp(12), dp(14))
+        }
+        fun go() { val t = input.text.toString(); dialog.dismiss(); open(t) }
+        input.setOnEditorActionListener { _, _, _ -> go(); true }
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; background = round(-1, 24)
+            setOnClickListener { dialog.dismiss() }
+        }
+        val row = LinearLayout(this)
+        val space = View(this)
+        var big = false
+        row.addView(ImageView(this).apply { setImageResource(R.drawable.i_search); scaleType = ImageView.ScaleType.CENTER }, dp(48), dp(52))
+        row.addView(input, LinearLayout.LayoutParams(0, -2, 1f))
+        row.addView(icon(R.drawable.i_close) { input.setText("") }, dp(44), dp(52))
+        lateinit var toggle: ImageView
+        toggle = icon(R.drawable.i_expand) {
+            big = !big
+            (input.parent as ViewGroup).removeView(input); row.removeView(space)
+            if (big) {
+                row.addView(space, 1, LinearLayout.LayoutParams(0, 1, 1f))
+                content.addView(input, 1, LinearLayout.LayoutParams(-1, -2))
+            } else row.addView(input, 1, LinearLayout.LayoutParams(0, -2, 1f))
+            input.maxLines = if (big) 20 else 1
+            input.setHorizontallyScrolling(!big)
+            input.requestFocus()
+            toggle.setImageResource(if (big) R.drawable.i_collapse else R.drawable.i_expand)
+            dialog.window?.setLayout(-1, if (big) -1 else -2)
+        }
+        row.addView(toggle, dp(44), dp(52))
+        row.addView(icon(R.drawable.i_forward) { go() }, dp(48), dp(52))
+        content.addView(row)
+        if (page) {
+            val current = LinearLayout(this)
+            current.addView(label("${web.title}\n$url", 14f).apply {
+                maxLines = 2; ellipsize = TextUtils.TruncateAt.END
+                setOnClickListener { dialog.dismiss() }
+            }, LinearLayout.LayoutParams(0, dp(64), 1f))
+            current.addView(icon(R.drawable.i_fill) { input.setText(url); input.setSelection(url.length) }, dp(48), dp(64))
+            content.addView(current)
+        }
+        dialog.setContentView(content)
+        dialog.window?.apply {
+            setBackgroundDrawableResource(android.R.color.transparent)
+            setGravity(Gravity.TOP); setLayout(-1, -2)
+            setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE or
+                WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+        }
+        input.setText(query); input.requestFocus(); input.selectAll()
+        dialog.show()
     }
-
-    private fun keyboard() = getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager
-    private fun focusAddress() { address.requestFocus(); keyboard().showSoftInput(address, 0) }
 
     private fun open(text: String) {
         val t = text.trim()
@@ -87,9 +152,9 @@ class MainActivity : Activity() {
             ' ' !in t && '.' in t -> "https://$t"
             else -> engine + Uri.encode(t)
         }
-        keyboard().hideSoftInputFromWindow(address.windowToken, 0)
-        address.clearFocus(); home.visibility = View.GONE; web.visibility = View.VISIBLE
+        home.visibility = View.GONE; web.visibility = View.VISIBLE
         web.tag = true
+        reload.visibility = View.VISIBLE
         web.loadUrl(url)
     }
 
@@ -101,7 +166,8 @@ class MainActivity : Activity() {
         holder.addView(home, -1, -1)
         home.visibility = if (page) View.GONE else View.VISIBLE
         web.visibility = if (page) View.VISIBLE else View.INVISIBLE
-        address.setText(if (page) web.url ?: "" else "")
+        address.text = if (page) web.title ?: web.url else "Homepage"
+        reload.visibility = if (page) View.VISIBLE else View.INVISIBLE
         progress.visibility = View.INVISIBLE
         count.text = tabs.size.toString()
     }
@@ -134,7 +200,7 @@ class MainActivity : Activity() {
         }
         w.webViewClient = object : WebViewClient() {
             override fun onPageStarted(v: WebView, url: String, icon: Bitmap?) {
-                if (v === web && v.tag == true) address.setText(url)
+                if (v === web && v.tag == true) address.text = url
             }
             override fun shouldOverrideUrlLoading(v: WebView, r: WebResourceRequest): Boolean {
                 if (r.url.scheme == "http" || r.url.scheme == "https") return false
@@ -145,6 +211,9 @@ class MainActivity : Activity() {
             }
         }
         w.webChromeClient = object : WebChromeClient() {
+            override fun onReceivedTitle(v: WebView, title: String) {
+                if (v === web && v.tag == true) address.text = title
+            }
             override fun onProgressChanged(v: WebView, p: Int) {
                 if (v !== web) return
                 progress.progress = p
