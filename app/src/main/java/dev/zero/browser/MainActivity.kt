@@ -147,7 +147,7 @@ class MainActivity : Activity() {
             background = round(0, 5, true, 0xFF222222.toInt())
         }
         addNav(FrameLayout(this).apply {
-            addView(count, LinearLayout.LayoutParams(dp(22), dp(22), Gravity.CENTER))
+            addView(count, FrameLayout.LayoutParams(dp(22), dp(22), Gravity.CENTER))
             setOnClickListener { showTabs() }
         })
         addNav(icon(R.drawable.i_menu) { showMenu() })
@@ -192,6 +192,8 @@ class MainActivity : Activity() {
     }
 
     private fun state(w: WebView): TabState = tabStates.getOrPut(w) { TabState() }
+
+    private fun toast(t: String) = Toast.makeText(this, t, Toast.LENGTH_SHORT).show()
 
     private fun applyToolbarLayout() {
         header.removeAllViews()
@@ -433,6 +435,24 @@ class MainActivity : Activity() {
                 }
             }
 
+        }
+        w.webChromeClient = object : WebChromeClient() {
+            override fun onReceivedTitle(view: WebView, title: String?) {
+                if (view === web && state(view).page) updateChrome()
+            }
+
+            override fun onProgressChanged(view: WebView, newProgress: Int) {
+                val stt = state(view)
+                if (view === web) {
+                    progress.progress = newProgress
+                    progress.visibility = if (stt.page && newProgress < 100) View.VISIBLE else View.INVISIBLE
+                }
+                if (stt.page && (newProgress == 20 || newProgress == 55) && !stt.injectedEarly) {
+                    stt.injectedEarly = true
+                    injectPageTools(view, view.url ?: "")
+                }
+            }
+
             override fun onCreateWindow(view: WebView, isDialog: Boolean, isUserGesture: Boolean, resultMsg: Message): Boolean {
                 val host = state(view).lastHost
                 if (!SiteConfig.effective(this@MainActivity, host).popups) {
@@ -454,23 +474,6 @@ class MainActivity : Activity() {
                     resultMsg.sendToTarget()
                     return true
                 } catch (_: Exception) { return false }
-            }
-        }
-        w.webChromeClient = object : WebChromeClient() {
-            override fun onReceivedTitle(view: WebView, title: String?) {
-                if (view === web && state(view).page) updateChrome()
-            }
-
-            override fun onProgressChanged(view: WebView, newProgress: Int) {
-                val stt = state(view)
-                if (view === web) {
-                    progress.progress = newProgress
-                    progress.visibility = if (stt.page && newProgress < 100) View.VISIBLE else View.INVISIBLE
-                }
-                if (stt.page && (newProgress == 20 || newProgress == 55) && !stt.injectedEarly) {
-                    stt.injectedEarly = true
-                    injectPageTools(view, view.url ?: "")
-                }
             }
 
             override fun onShowFileChooser(view: WebView, cb: ValueCallback<Array<Uri>>, p: FileChooserParams): Boolean {
@@ -776,6 +779,22 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun hideVideo() {
+        video?.let { (it.parent as? ViewGroup)?.removeView(it) }
+        video = null
+        videoDone?.onCustomViewHidden()
+        videoDone = null
+        @Suppress("DEPRECATION")
+        window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
+        if (fullscreen) {
+            header.visibility = View.GONE
+            footer.visibility = View.GONE
+        } else if (prefs.getInt("autohide", 0) != 1) {
+            header.visibility = View.VISIBLE
+            footer.visibility = View.VISIBLE
+        }
+    }
+
     // ------------------------------------------------------------------ Bridges
 
     private inner class HomeBridge(private val w: WebView) {
@@ -1058,7 +1077,8 @@ class MainActivity : Activity() {
     }
 
     private fun offerUndo(url: String) {
-        val bar = label("Tab closed  •  UNDO", 14f).apply {
+        lateinit var bar: TextView
+        bar = label("Tab closed  •  UNDO", 14f).apply {
             background = round(0xFF333333.toInt(), 24)
             setTextColor(Color.WHITE)
             setOnClickListener {
@@ -1441,14 +1461,14 @@ class MainActivity : Activity() {
         box.addView(input, LinearLayout.LayoutParams(0, dp(48), 1f))
         box.addView(status, -2, -2)
         var query = ""
-        web.setFindListener { total, active -> status.text = if (total == 0) "0/0" else "${active + 1}/$total" }
+        web.setFindListener { active, total, _ -> status.text = if (total == 0) "0/0" else "${active + 1}/$total" }
         val dialog = AlertDialog.Builder(this).setTitle("Find in page").setView(box)
             .setPositiveButton("Next") { _, _ -> if (query.isNotEmpty()) web.findNext(true) }
             .setNeutralButton("Previous") { _, _ -> if (query.isNotEmpty()) web.findNext(false) }
             .setNegativeButton("Close") { _, _ -> }
             .setOnDismissListener {
                 web.clearMatches()
-                try { web.setFindListener(null) } catch (_: Exception) { }
+                try { web.setFindListener { _, _, _ -> } } catch (_: Exception) { }
             }.create()
         dialog.setOnShowListener {
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener { if (query.isNotEmpty()) web.findNext(true) }
@@ -1934,8 +1954,8 @@ class MainActivity : Activity() {
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
         if (prefs.prefBool("vol_scroll", false) && state(web).page) {
             when (keyCode) {
-                KeyEvent.KEYCODE_VOLUME_DOWN -> { web.pageScrollDown(); return true }
-                KeyEvent.KEYCODE_VOLUME_UP -> { web.pageScrollUp(); return true }
+                KeyEvent.KEYCODE_VOLUME_DOWN -> { web.pageDown(false); return true }
+                KeyEvent.KEYCODE_VOLUME_UP -> { web.pageUp(false); return true }
             }
         }
         if (prefs.prefBool("shortcuts", true) && event != null && event.isCtrlPressed) {

@@ -366,7 +366,7 @@ private class NetworkEngine(
         scriptletExceptions.forEach { scriptlets.remove(it) }
 
         val clean = selectors.filter { s ->
-            s.isNotEmpty() && '\n' not in s &&
+            s.isNotEmpty() && '\n' !in s &&
                 !s.contains(":has-text(") && !s.contains(":contains(") && !s.contains(":upward(") &&
                 !s.contains(":nth-ancestor(") && !s.contains(":matches-css") && !s.contains(":xpath(") &&
                 !s.contains(":style(") && !s.contains(":remove(") && !s.contains(":watch-attr(") &&

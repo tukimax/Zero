@@ -90,7 +90,8 @@ object SiteConfig {
 
     fun effective(c: Context, host: String?): SiteSettings {
         val base = defaults(c)
-        val o = if (host.isNullOrEmpty()) null else override(c, host) ?: return base
+        if (host.isNullOrEmpty()) return base
+        val o = override(c, host) ?: return base
         return base.copy(
             textZoom = o.optInt("textZoom", base.textZoom),
             userAgent = o.optString("userAgent", base.userAgent),

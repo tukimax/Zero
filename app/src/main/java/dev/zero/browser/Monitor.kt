@@ -53,11 +53,12 @@ object Sniffer {
     }
 
     @Synchronized
-    fun add(url: String, mime: String, page: String) {
-        if (url.startsWith("data:") || url.startsWith("blob:")) return
-        if (items.any { it.url == url }) return
+    fun add(url: String, mime: String, page: String): Boolean {
+        if (url.startsWith("data:") || url.startsWith("blob:")) return false
+        if (items.any { it.url == url }) return false
         items.addFirst(SniffEntry(System.currentTimeMillis(), url, mime, page))
         while (items.size > MAX) items.removeLast()
+        return true
     }
 
     @Synchronized

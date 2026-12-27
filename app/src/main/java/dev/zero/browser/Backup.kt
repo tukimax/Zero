@@ -116,7 +116,7 @@ object BookmarkHtml {
             fun plain(t: String) = Html.fromHtml(t, Html.FROM_HTML_MODE_LEGACY).toString()
             val stack = ArrayDeque<String>()
             var pendingFolder: String? = null
-            val token = Regex("<DL[^>]*>|</DL>|<H3[^>]*>.*?</H3>|<A\\s[^>]*?HREF=\"([^\"]*)\"[^>]*>(.*?)</A>", RegexOption.IGNORE_CASE or RegexOption.DOT_MATCHES_ALL)
+            val token = Regex("<DL[^>]*>|</DL>|<H3[^>]*>.*?</H3>|<A\\s[^>]*?HREF=\"([^\"]*)\"[^>]*>(.*?)</A>", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
             token.findAll(text).forEach { m ->
                 val raw = m.value
                 when {
