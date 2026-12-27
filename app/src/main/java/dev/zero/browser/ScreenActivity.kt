@@ -56,8 +56,8 @@ class ScreenActivity : Activity() {
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; fitsSystemWindows = true; setBackgroundColor(-1) }
         val headWrap = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         val head = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
-        head.addView(icon(R.drawable.i_back) { finish() }, dp(44), dp(48))
-        head.addView(label(title0, 18f).apply { setPadding(0, 0, 0, 0) }, -2, dp(48))
+        head.addView(icon(R.drawable.i_arrow) { finish() }, dp(48), dp(48))
+        head.addView(label(title0, 16f).apply { setPadding(dp(4), 0, 0, 0); typeface = Typeface.DEFAULT_BOLD }, -2, dp(48))
         head.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
         when (title0) {
             "User-agent" -> head.addView(icon(R.drawable.i_plus) { addUserAgentDialog() }, dp(44), dp(48))
@@ -112,7 +112,7 @@ class ScreenActivity : Activity() {
     }
 
     private fun add(text: CharSequence, icon: Int = 0, enabled: Boolean = true, end: Int = 0, click: () -> Unit = {}) {
-        list.addView(label("", 15f).apply {
+        list.addView(label("", 12.5f).apply {
             this.text = text
             alpha = if (enabled) 1f else .4f
             setCompoundDrawablesRelativeWithIntrinsicBounds(icon, 0, end, 0)

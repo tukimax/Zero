@@ -1909,6 +1909,14 @@ class MainActivity : Activity() {
         }
         val scroller = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(pages) }
         var currentPage = 0
+        val dots = LinearLayout(this).apply { gravity = Gravity.CENTER }
+        fun drawDots() {
+            dots.removeAllViews()
+            for (i in 0 until pages.childCount) dots.addView(View(this).apply {
+                background = round(if (i == currentPage) 0xFF999999.toInt() else 0xFFE0E0E0.toInt(), 4)
+            }, LinearLayout.LayoutParams(dp(5), dp(5)).apply { setMargins(dp(2), 0, dp(2), 0) })
+        }
+        drawDots()
         var startX = -1f
         val swipe = View.OnTouchListener { _, e ->
             if (startX < 0 || e.action == MotionEvent.ACTION_DOWN) startX = e.rawX
@@ -1917,6 +1925,7 @@ class MainActivity : Activity() {
                 startX = -1f
                 if (moved < -dp(40)) currentPage++ else if (moved > dp(40)) currentPage--
                 currentPage = currentPage.coerceIn(0, pages.childCount - 1)
+                drawDots()
                 scroller.post { scroller.smoothScrollTo(currentPage * width, 0) }
                 Math.abs(moved) > dp(40)
             } else false
@@ -1927,12 +1936,13 @@ class MainActivity : Activity() {
         }
         val content = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(0, dp(14), 0, dp(6)) }
         content.addView(scroller)
+        content.addView(dots, -1, dp(16))
         val foot = LinearLayout(this).apply { gravity = Gravity.END }
         foot.addView(icon(R.drawable.i_power) {
             wipe((prefs.getString("exit", "0000") ?: "0000").padEnd(5, '0'))
             finishAndRemoveTask()
         }, dp(64), dp(42))
-        foot.addView(icon(R.drawable.i_close) { dialog.dismiss() }, dp(64), dp(42))
+        foot.addView(icon(R.drawable.i_down) { dialog.dismiss() }, dp(64), dp(42))
         content.addView(foot)
         dialog = sheet(content)
     }

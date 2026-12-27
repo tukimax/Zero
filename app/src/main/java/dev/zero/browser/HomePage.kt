@@ -31,7 +31,7 @@ object HomePage {
         val logoType = p.getString("logo_type", "Default") ?: "Default"
         val logoHeight = p.getInt("logo_height", 72)
         val logoWidth = p.getString("logo_width", "Adaptive") ?: "Adaptive"
-        val logoRadius = p.getInt("logo_radius", 50)
+        val logoRadius = p.getInt("logo_radius", 22)
         val searchRadius = p.getInt("search_radius", 100)
         val searchOpacity = p.getInt("search_opacity", 0)
         val searchBorderWidth = p.getInt("search_border_width", 1)
@@ -61,14 +61,14 @@ object HomePage {
             else -> "rgba(255,255,255,${searchOpacity / 100.0})"
         }
         val blur = if (barEffect == "Blur") "backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);" else ""
-        val radius = if (searchStyle == "Pill") "999px" else "$searchRadius%"
+        val radius = if (searchStyle == "Pill") "999px" else "${searchRadius * 26 / 100}px"
         val favHeightCss = if (favHeight == "Adaptive" || favHeight == "Adaptive") "auto" else favHeight
         val favTileRadius = "$favRadius%"
         val favFlexDir = if (favStyle == "Text first") "column-reverse" else "column"
 
         val favHtml = StringBuilder()
         if (favs.isEmpty()) {
-            favHtml.append("<div class=\"empty\">Bookmark a page and mark it as favorite to show it here</div>")
+            // tanpa teks tambahan saat belum ada favorit
         } else {
             favHtml.append("<div class=\"favorites\">")
             for (e in favs) {
@@ -90,14 +90,12 @@ object HomePage {
         val click = if (interactive) "onclick=\"if(window.ZeroHome)ZeroHome.search();\"" else ""
         val searchHtml = if (searchShow) """
             <div class="search" style="border-radius:$radius;background:$searchBg;border:${searchBorderWidth}px solid rgba(0,0,0,${searchBorderOpacity / 100.0});$blur" $click>
-              <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="#777" d="M9.5 3a6.5 6.5 0 1 0 4.03 11.6l4.43 4.44 1.42-1.42-4.44-4.43A6.5 6.5 0 0 0 9.5 3zm0 2a4.5 4.5 0 1 1 0 9 4.5 4.5 0 0 1 0-9z"/></svg>
-              <span>Search or type URL</span>
             </div>
         """.trimIndent() else ""
 
         val logoStyle = if (logoType == "Minimal") {
             "background:transparent;color:#2F5BEA;border:3px solid #2F5BEA;"
-        } else "background:linear-gradient(135deg,#2F5BEA,#6F8DE0);color:#fff;"
+        } else "background:#2F5BEA;color:#fff;"
 
         return """<!DOCTYPE html>
 <html><head><meta charset="utf-8">
@@ -108,9 +106,9 @@ html,body{margin:0;padding:0;min-height:100%;}
 body{min-height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;
   font-family:-apple-system,Roboto,'Segoe UI',sans-serif;color:#222;
   background-color:${esc(bgColor)};$bgCss background-size:cover;background-position:center;background-attachment:fixed;
-  padding:24px 20px 90px;}
+  padding:24px 18px 220px;}
 .logo{width:${if (logoWidth == "Adaptive") "${logoHeight}px" else logoWidth};height:${logoHeight}px;border-radius:${logoRadius}%;display:flex;align-items:center;justify-content:center;
-  font-size:${(logoHeight * 0.48).toInt()}px;font-weight:800;letter-spacing:-2px;$logoStyle box-shadow:0 8px 24px rgba(47,91,234,.22);}
+  font-size:${(logoHeight * 0.48).toInt()}px;font-weight:800;letter-spacing:-2px;$logoStyle }
 .search{width:100%;max-width:520px;height:52px;display:flex;align-items:center;gap:10px;padding:0 18px;margin-top:22px;cursor:pointer;font-size:15px;color:#888}
 .search svg{flex:0 0 auto}
 .favorites{display:flex;flex-wrap:wrap;justify-content:center;gap:18px 22px;margin-top:28px;max-width:520px;width:100%}
@@ -121,7 +119,7 @@ body{min-height:100vh;display:flex;flex-direction:column;align-items:center;just
 $customCss
 </style></head>
 <body>
-  <div class="logo">Z</div>
+  <div class="logo"><svg viewBox="30 30 48 48" width="70%" height="70%"><path fill="currentColor" d="M34,34H74V43L49,65H74V74H34V65L59,43H34Z"/></svg></div>
   $searchHtml
   $favHtml
 </body></html>"""

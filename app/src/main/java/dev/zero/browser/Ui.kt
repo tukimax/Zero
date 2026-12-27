@@ -34,7 +34,7 @@ fun Activity.sheet(content: View): Dialog = Dialog(this).apply {
     setContentView(content)
     window?.apply {
         setBackgroundDrawableResource(android.R.color.transparent)
-        setGravity(Gravity.BOTTOM); setLayout(-1, -2)
+        setGravity(Gravity.BOTTOM); setLayout(-1, -2); setDimAmount(.2f)
     }
     show()
 }
