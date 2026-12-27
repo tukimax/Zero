@@ -7,6 +7,10 @@ import android.graphics.drawable.GradientDrawable
 import android.view.*
 import android.widget.*
 
+val ACCENT = 0xFF2F5BEA.toInt()
+val MUTED = 0xFF777777.toInt()
+val TEXT = 0xFF222222.toInt()
+
 fun Context.dp(v: Int) = (v * resources.displayMetrics.density).toInt()
 
 fun Context.round(color: Int, radius: Int, stroke: Boolean = false, line: Int = 0xFFBBBBBB.toInt()) = GradientDrawable().apply {
@@ -20,7 +24,7 @@ fun Context.icon(res: Int, click: () -> Unit) = ImageView(this).apply {
 }
 
 fun Context.label(t: String, size: Float = 16f) = TextView(this).apply {
-    text = t; textSize = size; setTextColor(0xFF222222.toInt())
+    text = t; textSize = size; setTextColor(TEXT)
     gravity = Gravity.CENTER_VERTICAL; setPadding(dp(16), 0, dp(16), 0)
 }
 
@@ -45,7 +49,8 @@ val menuItems = listOf(
     "Network log" to R.drawable.i_netlog, "Scan QR code" to R.drawable.i_qr, "Add to home screen" to R.drawable.i_addhome,
     "Read aloud" to R.drawable.i_aloud, "Orientation" to R.drawable.i_rotate, "Ad blocking" to R.drawable.i_block,
     "Mark as ad" to R.drawable.i_pencil, "Text size" to R.drawable.i_textsize, "Clear data" to R.drawable.i_trash,
-    "Share" to R.drawable.i_share, "Customize menu" to R.drawable.i_apps)
+    "Share" to R.drawable.i_share, "Customize menu" to R.drawable.i_apps,
+    "Reader mode" to R.drawable.i_page, "Print" to R.drawable.i_code)
 
 fun Context.orderedMenu(): List<Pair<String, Int>> {
     val saved = getSharedPreferences("zero", Context.MODE_PRIVATE).getString("menu", "")!!.split(",")
@@ -54,8 +59,26 @@ fun Context.orderedMenu(): List<Pair<String, Int>> {
 
 val contextItems = listOf(
     "Open in background" to R.drawable.i_bgtab, "Open in new tab" to R.drawable.i_newtab,
-    "View image" to R.drawable.i_eye, "Download image" to R.drawable.i_download,
-    "Share image" to R.drawable.i_share, "Picture mode" to R.drawable.i_image,
-    "Page info" to R.drawable.i_info, "Mark as ad" to R.drawable.i_block,
+    "View image" to R.drawable.i_eye, "Save image" to R.drawable.i_save,
+    "Download image" to R.drawable.i_download, "Copy image" to R.drawable.i_image,
+    "Share image" to R.drawable.i_share, "Search by image" to R.drawable.i_search,
+    "Picture mode" to R.drawable.i_image, "Page info" to R.drawable.i_info,
+    "Mark as ad" to R.drawable.i_block, "Copy link text" to R.drawable.i_link,
     "Select text" to R.drawable.i_select, "Scan QR code" to R.drawable.i_qr,
-    "Copy link" to R.drawable.i_link, "Share" to R.drawable.i_share)
+    "Copy link" to R.drawable.i_link, "Share" to R.drawable.i_share
+)
+
+val contextDefaults: Map<String, Boolean> = mapOf(
+    "Open in background" to true, "Open in new tab" to true, "View image" to true,
+    "Save image" to false, "Download image" to true, "Copy image" to false,
+    "Share image" to true, "Search by image" to true, "Picture mode" to true,
+    "Page info" to true, "Mark as ad" to true, "Copy link text" to false,
+    "Select text" to true, "Scan QR code" to true, "Copy link" to true, "Share" to true
+)
+
+fun Context.enabledContextItems(): List<Pair<String, Int>> {
+    val raw = getSharedPreferences("zero", Context.MODE_PRIVATE).getString("ctxmenu", null)
+    if (raw == null) return contextItems.filter { contextDefaults[it.first] == true }
+    val set = raw.split(",").filter { it.isNotEmpty() }.toSet()
+    return contextItems.filter { it.first in set }
+}

@@ -1,0 +1,6 @@
+/plan.md
+/Screenshot.zip
+.gradle/
+build/
+app/build/
+local.properties
