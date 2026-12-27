@@ -412,28 +412,18 @@ class MainActivity : Activity() {
 
     private fun showMenu() {
         lateinit var dialog: Dialog
-        val items = listOf(
-            Item("Night mode", R.drawable.i_night), Item("Bookmarks", R.drawable.i_star) { library("b") },
-            Item("History", R.drawable.i_clock) { library("h") },
-            Item("Downloads", R.drawable.i_download) { startActivity(Intent(DownloadManager.ACTION_VIEW_DOWNLOADS)) },
-            Item("Incognito", R.drawable.i_ghost), Item("Add bookmark", R.drawable.i_plus) {
+        val actions = mutableMapOf<String, () -> Unit>(
+            "Bookmarks" to { library("b") }, "History" to { library("h") }, "Saved pages" to { library("s") },
+            "Add bookmark" to {
                 if (web.tag == true) { db.add("b", web.title ?: web.url!!, web.url!!); toast("Bookmark disimpan") }
             },
-            Item("Desktop site", R.drawable.i_desktop), Item("Sniffer", R.drawable.i_search),
-            Item("Reload", R.drawable.i_reload) { web.reload() }, Item("Settings", R.drawable.i_gear) { screen("Settings") },
-            Item("Find in page", R.drawable.i_search), Item("Save", R.drawable.i_download),
-            Item("Saved pages", R.drawable.i_page) { screen("Saved pages") }, Item("Translate", R.drawable.i_page),
-            Item("View source", R.drawable.i_code), Item("Full-screen", R.drawable.i_full),
-            Item("Show images", R.drawable.i_image), Item("User-agent", R.drawable.i_desktop),
-            Item("Network log", R.drawable.i_page), Item("Scan QR", R.drawable.i_full),
-            Item("Add to home", R.drawable.i_plus), Item("Read aloud", R.drawable.i_page),
-            Item("Orientation", R.drawable.i_reload), Item("Ad blocking", R.drawable.i_block),
-            Item("Mark as ad", R.drawable.i_block), Item("Text size", R.drawable.i_page),
-            Item("Clear data", R.drawable.i_trash),
-            Item("Share", R.drawable.i_share) {
+            "Reload" to { web.reload() },
+            "Share" to {
                 if (web.tag == true) startActivity(Intent.createChooser(
                     Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, web.url), "Share"))
             })
+        listOf("Downloads", "Settings", "User-agent", "Ad blocking", "Customize menu").forEach { actions[it] = { screen(it) } }
+        val items = menuItems.map { (name, icon) -> Item(name, icon, actions[name]) }
         val width = resources.displayMetrics.widthPixels
         val pages = LinearLayout(this)
         items.chunked(10).forEach { page ->

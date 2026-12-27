@@ -29,8 +29,8 @@ class LibraryActivity : Activity() {
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; fitsSystemWindows = true }
         val head = LinearLayout(this)
         head.addView(icon(R.drawable.i_back) { finish() }, dp(52), dp(56))
-        listOf("b" to "Bookmarks", "h" to "History").forEach { (key, name) ->
-            tabs[key] = label(name, 18f).apply { setOnClickListener { type = key; selected = null; refresh() } }
+        listOf("b" to "Bookmarks", "h" to "History", "s" to "Saved pages").forEach { (key, name) ->
+            tabs[key] = label(name, 16f).apply { setOnClickListener { type = key; selected = null; refresh() } }
             head.addView(tabs[key], -2, dp(56))
         }
         root.addView(head)
@@ -88,6 +88,7 @@ class LibraryActivity : Activity() {
             button("Done") { selected = null; refresh() }
             return
         }
+        if (type == "s") return
         if (type == "h") button("Clear") { confirm("Hapus semua riwayat?") { db.clear("h") } }
         else button("More") { more() }
         button("Edit") { selected = mutableSetOf(); refresh() }

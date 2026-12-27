@@ -34,3 +34,15 @@ fun Activity.sheet(content: View): Dialog = Dialog(this).apply {
     }
     show()
 }
+
+val menuItems = listOf(
+    "Night mode" to R.drawable.i_night, "Bookmarks" to R.drawable.i_star, "History" to R.drawable.i_clock,
+    "Downloads" to R.drawable.i_download, "Incognito mode" to R.drawable.i_ghost, "Add bookmark" to R.drawable.i_addstar,
+    "Desktop site" to R.drawable.i_desktop, "Resource sniffer" to R.drawable.i_music, "Reload" to R.drawable.i_reload,
+    "Settings" to R.drawable.i_gear, "Find in page" to R.drawable.i_find, "Save" to R.drawable.i_save,
+    "Saved pages" to R.drawable.i_layers, "Translate" to R.drawable.i_translate, "View source" to R.drawable.i_code,
+    "Full-screen" to R.drawable.i_full, "Show images" to R.drawable.i_image, "User-agent" to R.drawable.i_devices,
+    "Network log" to R.drawable.i_netlog, "Scan QR code" to R.drawable.i_qr, "Add to home screen" to R.drawable.i_addhome,
+    "Read aloud" to R.drawable.i_aloud, "Orientation" to R.drawable.i_rotate, "Ad blocking" to R.drawable.i_block,
+    "Mark as ad" to R.drawable.i_pencil, "Text size" to R.drawable.i_textsize, "Clear data" to R.drawable.i_trash,
+    "Share" to R.drawable.i_share, "Customize menu" to R.drawable.i_apps)
