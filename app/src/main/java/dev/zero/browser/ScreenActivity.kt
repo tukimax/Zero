@@ -112,7 +112,7 @@ class ScreenActivity : Activity() {
     }
 
     private fun add(text: CharSequence, icon: Int = 0, enabled: Boolean = true, end: Int = 0, click: () -> Unit = {}) {
-        list.addView(label("", 12.5f).apply {
+        list.addView(label("", 14.5f).apply {
             this.text = text
             alpha = if (enabled) 1f else .4f
             setCompoundDrawablesRelativeWithIntrinsicBounds(icon, 0, end, 0)
@@ -216,7 +216,7 @@ class ScreenActivity : Activity() {
         )
         if (q.isEmpty()) {
             main.forEach { r ->
-                list.addView(label(r.name, 17f).apply {
+                list.addView(label(r.name, 14f).apply {
                     setCompoundDrawablesRelativeWithIntrinsicBounds(r.icon, 0, 0, 0)
                     compoundDrawablePadding = dp(18); setPadding(dp(18), 0, dp(18), 0)
                     setOnClickListener { open(r.screen) }

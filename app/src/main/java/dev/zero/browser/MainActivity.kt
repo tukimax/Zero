@@ -1899,11 +1899,11 @@ class MainActivity : Activity() {
             val grid = GridLayout(this).apply { columnCount = 5 }
             chunk.forEach { (name, icon, action) ->
                 val cell = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL }
-                cell.addView(ImageView(this).apply { setImageResource(icon) }, dp(26), dp(26))
+                cell.addView(ImageView(this).apply { setImageResource(icon) }, dp(30), dp(30))
                 cell.addView(label(name, 10.5f).apply { gravity = Gravity.CENTER; setPadding(0, dp(4), 0, 0); maxLines = 2; ellipsize = TextUtils.TruncateAt.END; setLineSpacing(0f, 1.05f) }, -1, -2)
                 if (action == null) cell.alpha = .35f
                 cell.setOnClickListener { action?.let { dialog.dismiss(); it() } }
-                grid.addView(cell, ViewGroup.LayoutParams(width / 5, dp(74)))
+                grid.addView(cell, ViewGroup.LayoutParams(width / 5, dp(84)))
             }
             pages.addView(grid, width, -2)
         }
