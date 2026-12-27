@@ -141,6 +141,14 @@ class QrActivity : Activity(), SurfaceHolder.Callback, Camera.PreviewCallback {
         }
     }
 
+    override fun onResume() {
+        super.onResume()
+        if (camera == null && checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+            val h = surface.holder
+            if (h.surface != null && h.surface.isValid) openCamera(h)
+        }
+    }
+
     override fun onPause() {
         super.onPause()
         camera?.let { try { it.setPreviewCallback(null); it.stopPreview(); it.release() } catch (_: Exception) { } }

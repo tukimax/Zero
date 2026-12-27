@@ -350,6 +350,12 @@ class MainActivity : Activity() {
             override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
                 val stt = state(view)
                 stt.injectedEarly = false
+                if (url == HOME_URL) {
+                    stt.page = false; stt.reader = false; stt.readerOriginalUrl = null
+                    stt.lastHost = ""; stt.savedLoading = false
+                    if (view === web) updateChrome()
+                    return
+                }
                 if (url.startsWith("http")) {
                     try { stt.lastHost = Uri.parse(url).host ?: stt.lastHost } catch (_: Exception) { }
                 }
@@ -366,6 +372,11 @@ class MainActivity : Activity() {
 
             override fun onPageFinished(view: WebView, url: String) {
                 val stt = state(view)
+                if (url == HOME_URL && !stt.page) {
+                    try { view.clearHistory() } catch (_: Exception) { }
+                    if (view === web) updateChrome()
+                    return
+                }
                 if (stt.page && !stt.incognito && !stt.reader && !stt.savedLoading && url.startsWith("http")) {
                     try { db.add("h", view.title ?: url, url) } catch (_: Exception) { }
                 }
@@ -393,6 +404,7 @@ class MainActivity : Activity() {
                     val stt = state(view)
                     val host = uri.host ?: ""
                     val previousHost = stt.lastHost
+                    if (stt.reader) { stt.reader = false; stt.readerOriginalUrl = null }
                     if (!stt.page) {
                         stt.page = true
                         stt.reader = false
@@ -640,10 +652,16 @@ class MainActivity : Activity() {
         if (prefs.prefBool("forcezoom", false)) {
             sb.append("try{document.addEventListener('DOMContentLoaded',function(){try{var m=document.querySelector('meta[name=viewport]');if(m){var c=m.getAttribute('content')||'';c=c.replace(/user-scalable\\s*=\\s*no/gi,'user-scalable=yes').replace(/maximum-scale\\s*=\\s*[0-9.]+/gi,'maximum-scale=5');m.setAttribute('content',c)}}catch(e){}});}catch(e){}\n")
         }
+        val defaults = SiteConfig.defaults(this)
+        val defaultNoCookies = !defaults.cookies
         val noCookieHosts = SiteConfig.hosts(this).filter { !SiteConfig.effective(this, it).cookies }
-        if (noCookieHosts.isNotEmpty()) {
-            val arr = noCookieHosts.joinToString(",") { JSONObject.quote(it) }
-            sb.append("(function(){try{var hs=[").append(arr).append("];var h=location.hostname.toLowerCase();var bad=hs.some(function(p){return h===p||h.endsWith('.'+p)});if(bad){Object.defineProperty(document,'cookie',{configurable:true,get:function(){return ''},set:function(){}});}}catch(e){}})();\n")
+        val allowCookieHosts = if (defaultNoCookies) SiteConfig.hosts(this).filter { SiteConfig.effective(this, it).cookies } else emptyList()
+        if (noCookieHosts.isNotEmpty() || defaultNoCookies) {
+            val blockedArr = noCookieHosts.joinToString(",") { JSONObject.quote(it) }
+            val allowedArr = allowCookieHosts.joinToString(",") { JSONObject.quote(it) }
+            sb.append("(function(){try{var hs=[").append(blockedArr).append("];var allow=[").append(allowedArr)
+                .append("];var def=").append(if (defaultNoCookies) "true" else "false")
+                .append(";var h=location.hostname.toLowerCase();function m(p){return h===p||h.endsWith('.'+p)}var bad=hs.some(m)||(def&&!allow.some(m));if(bad){Object.defineProperty(document,'cookie',{configurable:true,get:function(){return ''},set:function(){}});}}catch(e){}})();\n")
         }
         if (prefs.prefBool("expand_content", true)) {
             sb.append("try{window.addEventListener('DOMContentLoaded',function(){setTimeout(function(){try{var els=document.querySelectorAll('article,main,section,[class*=content],[class*=article],[class*=post]');for(var i=0;i<els.length;i++){var e=els[i];var cs=getComputedStyle(e);if(((cs.maxHeight&&cs.maxHeight!=='none')||cs.overflow==='hidden')&&((e.innerText||'').length>300)){e.style.maxHeight='none';e.style.overflow='visible';}}}catch(e){}},900)});}catch(e){}\n")
@@ -772,7 +790,7 @@ class MainActivity : Activity() {
                 .append(JSONObject.quote(fontCss)).append("}catch(e){}\n")
         }
         if (prefs.prefBool("save_passwords", true) && !st.incognito && !SiteConfig.allowSsl(this) && host.isNotEmpty()) {
-            js.append("try{if(window.top===window&&!window.__zeroPassHook&&!document.getElementById('zero-pass-hook')){window.__zeroPassHook=1;document.addEventListener('submit',function(e){try{var f=e.target;if(!f||!f.querySelector)return;var p=f.querySelector('input[type=password]');if(!p||!p.value)return;var u=f.querySelector('input[type=email],input[type=text],input[name*=user i],input[autocomplete=username]');if(window.ZeroPass)window.ZeroPass.found((u&&u.value)||'',p.value);}catch(x){}},true);}}catch(e){}\n")
+            js.append("try{if(window.top===window&&!window.__zeroPassHook){window.__zeroPassHook=1;document.addEventListener('submit',function(e){try{var f=e.target;if(!f||!f.querySelector)return;var p=f.querySelector('input[type=password]');if(!p||!p.value)return;var u=f.querySelector('input[type=email],input[type=text],input[name*=user i],input[autocomplete=username]');if(window.ZeroPass)window.ZeroPass.found(location.hostname||'',(u&&u.value)||'',p.value);}catch(x){}},true);}}catch(e){}\n")
         }
         if (js.isNotEmpty()) {
             try { w.evaluateJavascript("(function(){\n$js\n})();", null) } catch (_: Exception) { }
@@ -818,15 +836,15 @@ class MainActivity : Activity() {
 
     private inner class PassBridge(private val w: WebView) {
         @JavascriptInterface
-        fun found(user: String?, pass: String?) {
-            runOnUiThread { handlePasswordFound(w, user ?: "", pass ?: "") }
+        fun found(hostArg: String?, user: String?, pass: String?) {
+            runOnUiThread { handlePasswordFound(w, hostArg ?: "", user ?: "", pass ?: "") }
         }
     }
 
-    private fun handlePasswordFound(w: WebView, user: String, pass: String) {
+    private fun handlePasswordFound(w: WebView, hostArg: String, user: String, pass: String) {
         if (w !== web || !state(w).page || state(w).incognito || passDialogShowing) return
         if (!prefs.prefBool("save_passwords", true) || SiteConfig.allowSsl(this)) return
-        val host = currentHostOf(w)
+        val host = hostArg.lowercase().ifEmpty { currentHostOf(w) }
         if (host.isEmpty() || PasswordVault.isNeverSave(this, host)) return
         passDialogShowing = true
         fun done() { passDialogShowing = false }

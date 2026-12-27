@@ -1334,7 +1334,17 @@ class ScreenActivity : Activity() {
                 }
                 17 -> {
                     val dir = userFilesDir()
-                    val file = File(dir, "home_bg")
+                    val mime = contentResolver.getType(uri) ?: ""
+                    val path = uri.lastPathSegment ?: ""
+                    val ext = when {
+                        mime.contains("png") || path.endsWith(".png", true) -> "png"
+                        mime.contains("webp") || path.endsWith(".webp", true) -> "webp"
+                        mime.contains("gif") || path.endsWith(".gif", true) -> "gif"
+                        else -> "jpg"
+                    }
+                    val old = store.getString("bg_image", "") ?: ""
+                    if (old.isNotEmpty() && old.startsWith("home_bg")) try { File(dir, old).delete() } catch (_: Exception) { }
+                    val file = File(dir, "home_bg.$ext")
                     contentResolver.openInputStream(uri)!!.use { input -> file.outputStream().use { input.copyTo(it) } }
                     store.edit().putString("bg_image", file.name).apply()
                     changed = true
