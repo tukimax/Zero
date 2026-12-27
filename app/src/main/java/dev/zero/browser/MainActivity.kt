@@ -7,7 +7,9 @@ import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.net.Uri
 import android.os.*
+import android.text.Editable
 import android.text.InputType
+import android.text.TextWatcher
 import android.text.TextUtils
 import android.view.*
 import android.view.inputmethod.EditorInfo
@@ -22,6 +24,10 @@ class MainActivity : Activity() {
     private lateinit var home: LinearLayout
     private lateinit var address: TextView
     private lateinit var reload: View
+    private lateinit var lead: ImageView
+    private lateinit var favorites: LinearLayout
+    private val db by lazy { Db(this) }
+    private val prefs by lazy { getSharedPreferences("zero", MODE_PRIVATE) }
     private lateinit var progress: ProgressBar
     private lateinit var count: TextView
     private var upload: ValueCallback<Array<Uri>>? = null
@@ -40,7 +46,8 @@ class MainActivity : Activity() {
         address = label("Homepage").apply {
             setSingleLine(); ellipsize = TextUtils.TruncateAt.END; setOnClickListener { openSearch() }
         }
-        top.addView(icon(R.drawable.i_search) { openSearch() }, dp(52), dp(52))
+        lead = icon(R.drawable.i_search) { if (web.tag == true) pageInfo() else openSearch() }
+        top.addView(lead, dp(52), dp(52))
         top.addView(address, LinearLayout.LayoutParams(0, dp(52), 1f))
         reload = icon(R.drawable.i_reload) { web.reload() }
         top.addView(reload, dp(52), dp(52))
@@ -56,6 +63,8 @@ class MainActivity : Activity() {
         home.addView(ImageView(this).apply { setImageResource(R.drawable.logo) }, dp(96), dp(96))
         val box = View(this).apply { background = round(-1, 28, true); setOnClickListener { openSearch() } }
         home.addView(box, LinearLayout.LayoutParams(-1, dp(52)).apply { topMargin = dp(24) })
+        favorites = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        home.addView(favorites, -1, -2)
         root.addView(holder, LinearLayout.LayoutParams(-1, 0, 1f))
 
         val bar = LinearLayout(this)
@@ -74,7 +83,80 @@ class MainActivity : Activity() {
         add(icon(R.drawable.i_menu) { showMenu() })
         root.addView(bar)
         setContentView(root)
+        if (state == null) wipe(prefs.getString("exit", "0000")!!)
+        val saved = prefs.getString("tabs", "")!!.split("\n").filter { it.isNotEmpty() }
+        val restore = prefs.getInt("restore", 0)
+        fun restoreTabs() = saved.forEach { newTab(it) }
         newTab(intent?.dataString)
+        if (state == null && saved.isNotEmpty()) {
+            if (restore == 1) restoreTabs()
+            if (restore == 2) AlertDialog.Builder(this).setMessage("Pulihkan tab sebelumnya?")
+                .setPositiveButton("OK") { _, _ -> restoreTabs() }.setNegativeButton("Cancel", null).show()
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        requestedOrientation = intArrayOf(-1, 10, 1, 0)[prefs.getInt("orientation", 0)]
+    }
+
+    private fun offerUndo(url: String) {
+        val bar = label("Tab ditutup  •  URUNGKAN", 14f).apply { background = round(0xFFEFEFEF.toInt(), 24) }
+        bar.setOnClickListener { holder.removeView(bar); newTab(url) }
+        holder.addView(bar, FrameLayout.LayoutParams(-2, dp(48), Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL))
+        bar.postDelayed({ holder.removeView(bar) }, 4000)
+    }
+
+    private fun suggest(q: String, done: (List<String>) -> Unit) {
+        if (prefs.getInt("suggest", 1) == 0) return
+        Thread {
+            try {
+                val link = "https://suggestqueries.google.com/complete/search?client=firefox&ie=utf-8&oe=utf-8&q=" + Uri.encode(q)
+                val body = java.net.URL(link).openStream().bufferedReader().use { it.readText() }
+                val array = org.json.JSONArray(body).getJSONArray(1)
+                val result = List(minOf(array.length(), 5)) { array.getString(it) }
+                runOnUiThread { done(result) }
+            } catch (e: Exception) { }
+        }.start()
+    }
+
+    override fun onStop() {
+        super.onStop()
+        prefs.edit().putString("tabs", tabs.filter { it.tag == true }.mapNotNull { it.url }.joinToString("\n")).apply()
+    }
+
+    private fun updateLead(url: String?) {
+        lead.setImageResource(when {
+            web.tag != true -> R.drawable.i_search
+            url?.startsWith("https://") == true -> R.drawable.i_shield
+            else -> R.drawable.i_info
+        })
+    }
+
+    private fun pageInfo() {
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(0, dp(12), 0, dp(12)) }
+        box.addView(label("${web.title}\n${web.url}", 15f).apply { maxLines = 4 }, -1, -2)
+        fun link(name: String, text: () -> String) {
+            box.addView(label(name, 14f).apply {
+                setTextColor(0xFF6F8DE0.toInt())
+                setOnClickListener { AlertDialog.Builder(this@MainActivity).setTitle(name).setMessage(text()).show() }
+            }, -1, dp(52))
+        }
+        link("View certificate") {
+            web.certificate?.let { "Untuk: ${it.issuedTo.cName}\nOleh: ${it.issuedBy.cName}\nBerlaku sampai: ${it.validNotAfterDate}" }
+                ?: "Tidak ada sertifikat"
+        }
+        link("View cookies") { CookieManager.getInstance().getCookie(web.url) ?: "Tidak ada cookies" }
+        sheet(box).window?.setGravity(Gravity.TOP)
+    }
+
+    private fun showFavorites() {
+        favorites.removeAllViews()
+        db.list("b", limit = 6, fav = true).forEach { e ->
+            favorites.addView(label(e.title, 14f).apply {
+                setSingleLine(); gravity = Gravity.CENTER; setOnClickListener { open(e.url) }
+            }, -1, dp(40))
+        }
     }
 
     override fun onNewIntent(i: Intent) { super.onNewIntent(i); i.dataString?.let { newTab(it) } }
@@ -123,6 +205,29 @@ class MainActivity : Activity() {
         row.addView(toggle, dp(44), dp(52))
         row.addView(icon(R.drawable.i_forward) { go() }, dp(48), dp(52))
         content.addView(row)
+        val suggestions = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        input.addTextChangedListener(object : TextWatcher {
+            override fun afterTextChanged(s: Editable) {
+                suggestions.removeAllViews()
+                val t = s.toString()
+                if (t.isBlank() || t == query) return
+                db.list("h", t, 5).forEach { e ->
+                    suggestions.addView(label("${e.title}\n${e.url}", 14f).apply {
+                        maxLines = 2; ellipsize = TextUtils.TruncateAt.END
+                        setOnClickListener { dialog.dismiss(); open(e.url) }
+                    }, -1, dp(60))
+                }
+                suggest(t) { words ->
+                    if (input.text.toString() == t) words.forEach { word ->
+                        suggestions.addView(label(word, 15f).apply {
+                            setOnClickListener { dialog.dismiss(); open(word) }
+                        }, -1, dp(52))
+                    }
+                }
+            }
+            override fun beforeTextChanged(s: CharSequence, a: Int, b: Int, c: Int) {}
+            override fun onTextChanged(s: CharSequence, a: Int, b: Int, c: Int) {}
+        })
         if (page) {
             val current = LinearLayout(this)
             current.addView(label("${web.title}\n$url", 14f).apply {
@@ -132,6 +237,7 @@ class MainActivity : Activity() {
             current.addView(icon(R.drawable.i_fill) { input.setText(url); input.setSelection(url.length) }, dp(48), dp(64))
             content.addView(current)
         }
+        content.addView(suggestions)
         dialog.setContentView(content)
         dialog.window?.apply {
             setBackgroundDrawableResource(android.R.color.transparent)
@@ -156,6 +262,7 @@ class MainActivity : Activity() {
         web.tag = true
         reload.visibility = View.VISIBLE
         web.loadUrl(url)
+        updateLead(url)
     }
 
     /** tag = true berarti tab menampilkan halaman, bukan homepage. */
@@ -170,17 +277,24 @@ class MainActivity : Activity() {
         reload.visibility = if (page) View.VISIBLE else View.INVISIBLE
         progress.visibility = View.INVISIBLE
         count.text = tabs.size.toString()
+        updateLead(web.url)
+        if (!page) showFavorites()
     }
 
-    private fun goHome() { web.stopLoading(); web.tag = false; render() }
+    private fun goHome() {
+        val custom = prefs.getString("home", "")!!
+        if (custom.isNotEmpty()) open(custom) else showHome()
+    }
+    private fun showHome() { web.stopLoading(); web.tag = false; render() }
     private fun goBack() {
         if (web.tag != true) return
-        if (web.canGoBack()) web.goBack() else goHome()
+        if (web.canGoBack()) web.goBack() else showHome()
     }
 
     private fun newTab(url: String? = null) {
         web = createWeb(); tabs.add(web); render()
-        if (url != null) open(url)
+        val target = url ?: prefs.getString("home", "")!!
+        if (target.isNotEmpty()) open(target)
     }
 
     private fun closeTab(w: WebView) {
@@ -200,7 +314,10 @@ class MainActivity : Activity() {
         }
         w.webViewClient = object : WebViewClient() {
             override fun onPageStarted(v: WebView, url: String, icon: Bitmap?) {
-                if (v === web && v.tag == true) address.text = url
+                if (v === web && v.tag == true) { address.text = url; updateLead(url) }
+            }
+            override fun onPageFinished(v: WebView, url: String) {
+                if (v.tag == true && url.startsWith("http")) db.add("h", v.title ?: url, url)
             }
             override fun shouldOverrideUrlLoading(v: WebView, r: WebResourceRequest): Boolean {
                 if (r.url.scheme == "http" || r.url.scheme == "https") return false
@@ -267,6 +384,9 @@ class MainActivity : Activity() {
     private fun screen(title: String) =
         startActivity(Intent(this, ScreenActivity::class.java).putExtra("title", title))
 
+    private fun library(tab: String) =
+        startActivityForResult(Intent(this, LibraryActivity::class.java).putExtra("tab", tab), 3)
+
     private fun showTabs() {
         val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(0, dp(12), 0, dp(12)) }
         lateinit var dialog: Dialog
@@ -278,7 +398,10 @@ class MainActivity : Activity() {
                 setOnClickListener { web = w; render(); dialog.dismiss() }
             }
             row.addView(name, LinearLayout.LayoutParams(0, dp(52), 1f))
-            row.addView(icon(R.drawable.i_close) { dialog.dismiss(); closeTab(w); showTabs() }, dp(52), dp(52))
+            row.addView(icon(R.drawable.i_close) { dialog.dismiss()
+                val closed = if (w.tag == true) w.url else null
+                closeTab(w)
+                if (prefs.getInt("undo", 0) == 1 && closed != null) offerUndo(closed) else showTabs() }, dp(52), dp(52))
             list.addView(row)
         }
         list.addView(icon(R.drawable.i_plus) { dialog.dismiss(); newTab() }, -1, dp(52))
@@ -290,10 +413,12 @@ class MainActivity : Activity() {
     private fun showMenu() {
         lateinit var dialog: Dialog
         val items = listOf(
-            Item("Night mode", R.drawable.i_night), Item("Bookmarks", R.drawable.i_star) { screen("Bookmarks") },
-            Item("History", R.drawable.i_clock) { screen("History") },
+            Item("Night mode", R.drawable.i_night), Item("Bookmarks", R.drawable.i_star) { library("b") },
+            Item("History", R.drawable.i_clock) { library("h") },
             Item("Downloads", R.drawable.i_download) { startActivity(Intent(DownloadManager.ACTION_VIEW_DOWNLOADS)) },
-            Item("Incognito", R.drawable.i_ghost), Item("Add bookmark", R.drawable.i_plus),
+            Item("Incognito", R.drawable.i_ghost), Item("Add bookmark", R.drawable.i_plus) {
+                if (web.tag == true) { db.add("b", web.title ?: web.url!!, web.url!!); toast("Bookmark disimpan") }
+            },
             Item("Desktop site", R.drawable.i_desktop), Item("Sniffer", R.drawable.i_search),
             Item("Reload", R.drawable.i_reload) { web.reload() }, Item("Settings", R.drawable.i_gear) { screen("Settings") },
             Item("Find in page", R.drawable.i_search), Item("Save", R.drawable.i_download),
@@ -333,13 +458,19 @@ class MainActivity : Activity() {
         val content = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(0, dp(20), 0, dp(8)) }
         content.addView(scroller)
         val foot = LinearLayout(this).apply { gravity = Gravity.END }
-        foot.addView(icon(R.drawable.i_power) { finishAndRemoveTask() }, dp(72), dp(48))
+        foot.addView(icon(R.drawable.i_power) { wipe(prefs.getString("exit", "0000")!!); finishAndRemoveTask() }, dp(72), dp(48))
         foot.addView(icon(R.drawable.i_close) { dialog.dismiss() }, dp(72), dp(48))
         content.addView(foot)
         dialog = sheet(content)
     }
 
     override fun onActivityResult(code: Int, result: Int, data: Intent?) {
+        if (code == 3) {
+            data?.getStringArrayListExtra("bg")?.forEach { val current = web; newTab(it); web = current }
+            val url = data?.getStringExtra("url")
+            render()
+            if (url != null) { if (data?.getBooleanExtra("new", false) == true) newTab(url) else open(url) }
+        }
         if (code == 1) {
             upload?.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(result, data))
             upload = null
