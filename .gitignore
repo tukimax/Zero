@@ -1,5 +1,8 @@
 /plan.md
 /Screenshot.zip
+/*.jpg
+/*.jpeg
+/*.png
 .gradle/
 build/
 app/build/

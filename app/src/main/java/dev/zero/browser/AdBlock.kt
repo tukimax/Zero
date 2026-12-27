@@ -10,6 +10,7 @@ import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicLong
 
 enum class ReqType { DOCUMENT, SUBDOCUMENT, STYLESHEET, SCRIPT, IMAGE, FONT, MEDIA, XHR, WEBSOCKET, PING, OTHER }
 
@@ -256,7 +257,7 @@ private class NetworkEngine(
                 val start = i
                 while (i < len && (lower[i] in 'a'..'z' || lower[i] in '0'..'9')) i++
                 val l = i - start
-                if (l >= 4) tokenRules[lower.substring(start, i)]?.let { out.addAll(it) }
+                if (l >= 3) tokenRules[lower.substring(start, i)]?.let { out.addAll(it) }
             }
         }
         if (fallbackRules.isNotEmpty()) out.addAll(fallbackRules)
@@ -664,7 +665,7 @@ private class EngineBuilder {
             } else cur.setLength(0)
         }
         val b = best
-        return if (b != null && b.length >= 4) b else null
+        return if (b != null && b.length >= 3) b else null
     }
 
     fun build(): NetworkEngine = NetworkEngine(
@@ -680,17 +681,26 @@ private val EMPTY_ENGINE = NetworkEngine(
 )
 
 object AdBlock {
-    const val UBLOCK_FILTERS = "https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/filters.txt"
-    const val UBLOCK_PRIVACY = "https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/privacy.txt"
-    const val EASYLIST = "https://easylist.to/easylist/easylist.txt"
+    // Adblock Plus compatible default filter lists.
+    const val EASYLIST = "https://easylist-downloads.adblockplus.org/easylist.txt"
+    const val EASYPRIVACY = "https://easylist-downloads.adblockplus.org/easyprivacy.txt"
+    const val ANTIADBLOCK = "https://easylist-downloads.adblockplus.org/antiadblockfilters.txt"
+    private const val OLD_UBLOCK = "https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/filters.txt"
+    private const val OLD_UBLOCK_PRIVACY = "https://raw.githubusercontent.com/uBlockOrigin/uAssets/master/filters/privacy.txt"
+    private const val OLD_EASYLIST = "https://easylist.to/easylist/easylist.txt"
     private const val KEY_SUBS = "adblock_subs"
+    private const val KEY_SUBS_VERSION = "adblock_subs_version"
     private const val KEY_CUSTOM = "custom_filters"
     private const val KEY_STATS = "adblock_stats"
+    private val blockedCounter = AtomicLong(0)
 
     @Volatile private var engine: NetworkEngine = EMPTY_ENGINE
     @Volatile private var appContext: Context? = null
     @Volatile private var initialized = false
     @Volatile private var lastUpdate = 0L
+
+    fun blockedCount(): Long = blockedCounter.get()
+    fun noteBlocked() { blockedCounter.incrementAndGet() }
 
     fun init(c: Context) {
         if (initialized) return
@@ -710,23 +720,37 @@ object AdBlock {
                 val subs = subscriptions(app)
                 val now = System.currentTimeMillis()
                 var changed = false
-                val stale = 3L * 24 * 60 * 60 * 1000
+                val days = when (app.zeroPrefs.getString("adblock_update_interval", "3 days")) {
+                    "Never" -> 0
+                    "1 day" -> 1
+                    "7 days" -> 7
+                    else -> 3
+                }
+                val stale = days * 24L * 60 * 60 * 1000
                 for (s in subs) {
                     if (!s.enabled) continue
                     val cf = cacheFile(app, s.url)
-                    if (!cf.exists() || now - s.updated > stale) {
+                    if (!cf.exists() || (days > 0 && now - s.updated > stale)) {
                         try {
                             val text = download(s.url)
                             cf.writeText(text, Charsets.UTF_8)
                             s.updated = now
-                            s.rules = text.lineSequence().count { l -> l.isNotBlank() && !l.startsWith("!") && !l.startsWith("[") }
+                            s.rules = ruleCount(text)
                             changed = true
                         } catch (_: Exception) { }
+                    } else if (s.rules == 0 && s.updated > 0) {
+                        val n = ruleCount(cf.readText(Charsets.UTF_8))
+                        if (n > 0) { s.rules = n; changed = true }
                     }
                 }
                 if (changed) { saveSubscriptions(app, subs); engine = buildEngine(app, includeCachedSubs = true); lastUpdate = now }
             } catch (_: Exception) { }
         }.start()
+    }
+
+    private fun ruleCount(text: String): Int = text.lineSequence().count { l ->
+        val t = l.trim()
+        t.isNotEmpty() && !t.startsWith("!") && !t.startsWith("[")
     }
 
     private fun cacheFile(c: Context, url: String): File {
@@ -735,26 +759,36 @@ object AdBlock {
     }
 
     fun subscriptions(c: Context): MutableList<AdSubscription> {
-        val list = mutableListOf<AdSubscription>()
-        val raw = c.zeroPrefs.getString(KEY_SUBS, "")
-        if (raw.isNullOrEmpty()) {
-            list.add(AdSubscription("uBlock Origin filters", UBLOCK_FILTERS, true))
-            list.add(AdSubscription("EasyList", EASYLIST, false))
-            list.add(AdSubscription("uBlock Origin privacy", UBLOCK_PRIVACY, false))
+        val prefs = c.zeroPrefs
+        val raw = prefs.getString(KEY_SUBS, "")
+        val existing = mutableListOf<AdSubscription>()
+        if (!raw.isNullOrEmpty()) {
+            try {
+                val arr = JSONArray(raw)
+                for (i in 0 until arr.length()) {
+                    val o = arr.getJSONObject(i)
+                    existing.add(AdSubscription(
+                        o.optString("name", "Filter list"), o.optString("url", ""),
+                        o.optBoolean("enabled", false), o.optLong("updated", 0L), o.optInt("rules", 0)
+                    ))
+                }
+            } catch (_: Exception) { }
+        }
+        if (raw.isNullOrEmpty() || prefs.getInt(KEY_SUBS_VERSION, 1) < 2) {
+            val oldDefaults = setOf(OLD_UBLOCK, OLD_UBLOCK_PRIVACY, OLD_EASYLIST)
+            val newDefaults = setOf(EASYLIST, EASYPRIVACY, ANTIADBLOCK)
+            val custom = existing.filter { it.url !in oldDefaults && it.url !in newDefaults && it.url.isNotBlank() }
+            val list = mutableListOf(
+                AdSubscription("EasyList", EASYLIST, true),
+                AdSubscription("EasyPrivacy", EASYPRIVACY, true),
+                AdSubscription("Anti-Adblock", ANTIADBLOCK, true)
+            )
+            list.addAll(custom)
             saveSubscriptions(c, list)
+            prefs.edit().putInt(KEY_SUBS_VERSION, 2).apply()
             return list
         }
-        try {
-            val arr = JSONArray(raw)
-            for (i in 0 until arr.length()) {
-                val o = arr.getJSONObject(i)
-                list.add(AdSubscription(
-                    o.optString("name", "Filter list"), o.optString("url", ""),
-                    o.optBoolean("enabled", false), o.optLong("updated", 0L), o.optInt("rules", 0)
-                ))
-            }
-        } catch (_: Exception) { }
-        return list
+        return existing
     }
 
     fun saveSubscriptions(c: Context, list: List<AdSubscription>) {
@@ -768,12 +802,32 @@ object AdBlock {
         c.zeroPrefs.edit().putString(KEY_SUBS, arr.toString()).apply()
     }
 
-    fun addSubscription(c: Context, name: String, url: String) {
+    private fun fetchAndRebuild(c: Context, url: String, done: (() -> Unit)? = null) {
+        val app = c.applicationContext
+        Thread {
+            try {
+                val text = download(url)
+                cacheFile(app, url).writeText(text, Charsets.UTF_8)
+                val list = subscriptions(app)
+                list.firstOrNull { it.url == url }?.let {
+                    it.updated = System.currentTimeMillis()
+                    it.rules = ruleCount(text)
+                }
+                saveSubscriptions(app, list)
+                engine = buildEngine(app, includeCachedSubs = true)
+            } catch (_: Exception) { }
+            Handler(Looper.getMainLooper()).post { done?.invoke() }
+        }.start()
+    }
+
+    fun addSubscription(c: Context, name: String, url: String, done: (() -> Unit)? = null) {
         val list = subscriptions(c)
         if (list.none { it.url == url }) {
             list.add(AdSubscription(name.ifBlank { url }, url, true))
             saveSubscriptions(c, list)
-            rebuildAsync(c) { }
+            fetchAndRebuild(c, url, done)
+        } else {
+            Handler(Looper.getMainLooper()).post { done?.invoke() }
         }
     }
 
@@ -785,11 +839,13 @@ object AdBlock {
         rebuildAsync(c) { }
     }
 
-    fun setSubscriptionEnabled(c: Context, url: String, enabled: Boolean) {
+    fun setSubscriptionEnabled(c: Context, url: String, enabled: Boolean, done: (() -> Unit)? = null) {
         val list = subscriptions(c)
         list.firstOrNull { it.url == url }?.enabled = enabled
         saveSubscriptions(c, list)
-        rebuildAsync(c) { }
+        val cf = cacheFile(c, url)
+        if (enabled && !cf.exists()) fetchAndRebuild(c, url, done)
+        else rebuildAsync(c) { done?.invoke() }
     }
 
     fun customFilters(c: Context): String = c.zeroPrefs.getString(KEY_CUSTOM, "") ?: ""
@@ -835,7 +891,7 @@ object AdBlock {
                     val text = download(s.url)
                     cacheFile(app, s.url).writeText(text, Charsets.UTF_8)
                     s.updated = now
-                    s.rules = text.lineSequence().count { l -> l.isNotBlank() && !l.startsWith("!") && !l.startsWith("[") }
+                    s.rules = ruleCount(text)
                     ok++
                 } catch (_: Exception) { failed++ }
             }

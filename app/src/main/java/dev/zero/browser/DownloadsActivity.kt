@@ -66,35 +66,31 @@ class DownloadsActivity : Activity() {
             try { requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 33) } catch (_: Exception) { }
         }
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; fitsSystemWindows = true; setBackgroundColor(-1) }
-        val head = LinearLayout(this)
-        head.addView(icon(R.drawable.i_back) { finish() }, dp(52), dp(56))
-        head.addView(label("Downloads", 20f), -2, dp(56))
-        root.addView(head)
+        val headWrap = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val head = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
+        head.addView(icon(R.drawable.i_back) { finish() }, dp(44), dp(48))
+        head.addView(label("Downloads", 18f).apply { setPadding(0, 0, 0, 0) }, -2, dp(48))
+        headWrap.addView(head, -1, dp(48))
+        headWrap.addView(View(this).apply { setBackgroundColor(0xFFEEEEEE.toInt()) }, -1, dp(1))
+        root.addView(headWrap)
         search = EditText(this).apply {
-            hint = "Search"; setSingleLine(); background = round(0xFFEFEFEF.toInt(), 28)
-            setPadding(dp(20), 0, dp(20), 0)
+            hint = "Search"; setSingleLine(); textSize = 14f; background = round(0xFFEFEFEF.toInt(), 24)
+            setPadding(dp(16), 0, dp(16), 0)
             addTextChangedListener(object : TextWatcher {
                 override fun afterTextChanged(s: Editable) = refresh()
                 override fun beforeTextChanged(s: CharSequence, a: Int, b: Int, c: Int) {}
                 override fun onTextChanged(s: CharSequence, a: Int, b: Int, c: Int) {}
             })
         }
-        root.addView(search, LinearLayout.LayoutParams(-1, dp(48)).apply { setMargins(dp(16), dp(4), dp(16), dp(8)) })
+        root.addView(search, LinearLayout.LayoutParams(-1, dp(42)).apply { setMargins(dp(14), dp(4), dp(14), dp(6)) })
         val chipScroll = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false }
         chips = LinearLayout(this)
-        filters.forEach { name ->
-            val chip = label(name, 14f).apply {
-                gravity = Gravity.CENTER; setPadding(dp(16), 0, dp(16), 0)
-                setOnClickListener { filter = name; renderChips(); refresh() }
-            }
-            chips.addView(chip, -2, dp(38))
-        }
         chipScroll.addView(chips)
-        root.addView(chipScroll, -1, dp(44))
-        list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(0, dp(8), 0, dp(24)) }
+        root.addView(chipScroll, -1, dp(38))
+        list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(0, dp(4), 0, dp(20)) }
         root.addView(ScrollView(this).apply { addView(list) }, LinearLayout.LayoutParams(-1, 0, 1f))
         footer = LinearLayout(this)
-        root.addView(footer, -1, dp(52))
+        root.addView(footer, -1, dp(46))
         setContentView(root)
         renderChips()
         refresh()
@@ -104,14 +100,14 @@ class DownloadsActivity : Activity() {
         chips.removeAllViews()
         filters.forEach { name ->
             val active = name == filter
-            val chip = label(name, 14f).apply {
-                gravity = Gravity.CENTER; setPadding(dp(16), 0, dp(16), 0)
+            val chip = label(name, 13f).apply {
+                gravity = Gravity.CENTER; setPadding(dp(13), 0, dp(13), 0)
                 setTextColor(if (active) 0xFF2F5BEA.toInt() else 0xFF555555.toInt())
-                background = round(if (active) 0xFFE8EEFF.toInt() else 0xFFF2F2F2.toInt(), 19)
+                background = round(if (active) 0xFFE8EEFF.toInt() else 0xFFF2F2F2.toInt(), 16)
                 setOnClickListener { filter = name; renderChips(); refresh() }
             }
-            chips.addView(chip, -2, dp(38))
-            (chip.layoutParams as LinearLayout.LayoutParams).setMargins(0, 0, dp(8), 0)
+            chips.addView(chip, -2, dp(30))
+            (chip.layoutParams as LinearLayout.LayoutParams).setMargins(0, 0, dp(6), 0)
         }
     }
 
@@ -156,14 +152,14 @@ class DownloadsActivity : Activity() {
         }
         renderFooter(all, filtered)
         if (filtered.isEmpty()) {
-            list.addView(label("No downloads yet", 18f).apply { gravity = Gravity.CENTER; setTextColor(0xFF999999.toInt()) }, -1, dp(180))
+            list.addView(label("No downloads yet", 16f).apply { gravity = Gravity.CENTER; setTextColor(0xFF999999.toInt()) }, -1, dp(150))
         }
         var lastDay = ""
         for (d in filtered) {
             val day = dayLabel(d.time)
             if (day != lastDay) {
                 lastDay = day
-                list.addView(label(day, 13f).apply { setTextColor(0xFF2F5BEA.toInt()) }, -1, dp(36))
+                list.addView(label(day, 12.5f).apply { setTextColor(0xFF2F5BEA.toInt()) }, -1, dp(32))
             }
             list.addView(rowView(d))
         }
@@ -192,25 +188,25 @@ class DownloadsActivity : Activity() {
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(16), dp(8), dp(12), dp(8))
-            minimumHeight = dp(72)
+            setPadding(dp(14), dp(6), dp(10), dp(6))
+            minimumHeight = dp(62)
         }
         val sel = selected
         if (sel != null) {
-            row.addView(label(if (d.id in sel) "●" else "○", 16f).apply {
+            row.addView(label(if (d.id in sel) "●" else "○", 14f).apply {
                 setTextColor(if (d.id in sel) 0xFF2F5BEA.toInt() else 0xFF999999.toInt())
                 gravity = Gravity.CENTER
-            }, dp(28), dp(44))
+            }, dp(24), dp(40))
         }
         val iconView = ImageView(this).apply {
             scaleType = ImageView.ScaleType.CENTER_INSIDE
             setImageDrawable(iconFor(d))
         }
-        row.addView(iconView, dp(48), dp(48))
-        val mid = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(10), 0, dp(8), 0) }
-        mid.addView(label(d.name, 15f).apply { setSingleLine(); ellipsize = TextUtils.TruncateAt.END; setPadding(0, 0, 0, 0) })
+        row.addView(iconView, dp(40), dp(40))
+        val mid = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(8), 0, dp(6), 0) }
+        mid.addView(label(d.name, 14f).apply { setSingleLine(); ellipsize = TextUtils.TruncateAt.END; setPadding(0, 0, 0, 0) })
         val status = TextView(this).apply {
-            textSize = 12f; setTextColor(0xFF777777.toInt()); setPadding(0, dp(2), 0, 0); setSingleLine()
+            textSize = 11.5f; setTextColor(0xFF777777.toInt()); setPadding(0, dp(1), 0, 0); setSingleLine()
         }
         status.text = statusText(d, l)
         mid.addView(status, -1, -2)
@@ -220,22 +216,22 @@ class DownloadsActivity : Activity() {
             pb.max = 1000
             if (l.total > 0) pb.progress = ((l.done * 1000 / l.total).coerceIn(0, 1000)).toInt()
             else if (l.status == DownloadStatus.RUNNING) pb.isIndeterminate = true
-            mid.addView(pb, LinearLayout.LayoutParams(-1, dp(10)).apply { topMargin = dp(6) })
+            mid.addView(pb, LinearLayout.LayoutParams(-1, dp(8)).apply { topMargin = dp(4) })
         }
         row.addView(mid, LinearLayout.LayoutParams(0, -2, 1f))
         if (selected == null) {
             when (l.status) {
                 DownloadStatus.RUNNING -> row.addView(icon(R.drawable.i_off) {
                     Downloads.pause(this, d.id); refresh()
-                }, dp(44), dp(44))
+                }, dp(38), dp(38))
                 DownloadStatus.PAUSED, DownloadStatus.QUEUED -> row.addView(icon(R.drawable.i_reload) {
                     if (l.status == DownloadStatus.QUEUED) Downloads.start(this, d.id) else Downloads.resume(this, d.id)
                     refresh()
-                }, dp(44), dp(44))
+                }, dp(38), dp(38))
                 DownloadStatus.FAILED -> row.addView(icon(R.drawable.i_reload) {
                     redownload(d)
-                }, dp(44), dp(44))
-                DownloadStatus.DONE -> row.addView(icon(R.drawable.i_forward) { openWith(d) }, dp(44), dp(44))
+                }, dp(38), dp(38))
+                DownloadStatus.DONE -> row.addView(icon(R.drawable.i_forward) { openWith(d) }, dp(38), dp(38))
             }
         }
         row.setOnClickListener {
@@ -446,7 +442,7 @@ class DownloadsActivity : Activity() {
     private fun renderFooter(all: List<DownloadItem>, filtered: List<DownloadItem>) {
         footer.removeAllViews()
         fun button(name: String, click: () -> Unit) =
-            footer.addView(label(name, 15f).apply {
+            footer.addView(label(name, 14f).apply {
                 gravity = Gravity.CENTER; setTextColor(0xFF2F5BEA.toInt())
                 setOnClickListener { click() }
             }, LinearLayout.LayoutParams(0, -1, 1f))

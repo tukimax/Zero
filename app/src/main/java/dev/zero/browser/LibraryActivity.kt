@@ -32,40 +32,43 @@ class LibraryActivity : Activity() {
         super.onCreate(state)
         type = intent.getStringExtra("tab") ?: "b"
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; fitsSystemWindows = true; setBackgroundColor(-1) }
+        val headWrap = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         val head = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
-        head.addView(icon(R.drawable.i_back) { finish() }, dp(52), dp(56))
+        head.addView(icon(R.drawable.i_back) { finish() }, dp(44), dp(48))
         tabRow = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
         listOf("b" to "Bookmarks", "h" to "History", "s" to "Saved pages").forEach { (key, name) ->
-            tabs[key] = label(name, 16f).apply {
-                gravity = Gravity.CENTER
+            tabs[key] = label(name, 14.5f).apply {
+                gravity = Gravity.CENTER; setPadding(dp(10), 0, dp(10), 0)
                 setOnClickListener { type = key; selected = null; folderFilter = null; refresh() }
             }
-            tabRow.addView(tabs[key], -2, dp(56))
-            (tabs[key]!!.layoutParams as LinearLayout.LayoutParams).setMargins(dp(10), 0, dp(10), 0)
+            tabRow.addView(tabs[key], -2, dp(48))
+            (tabs[key]!!.layoutParams as LinearLayout.LayoutParams).setMargins(dp(4), 0, dp(4), 0)
         }
         head.addView(tabRow)
-        root.addView(head)
+        headWrap.addView(head, -1, dp(48))
+        headWrap.addView(View(this).apply { setBackgroundColor(0xFFEEEEEE.toInt()) }, -1, dp(1))
+        root.addView(headWrap)
         search = EditText(this).apply {
-            hint = "Search"; setSingleLine(); background = null
-            setPadding(dp(20), 0, dp(20), 0)
+            hint = "Search"; setSingleLine(); textSize = 14f; background = null
+            setPadding(dp(16), 0, dp(16), 0)
             addTextChangedListener(object : TextWatcher {
                 override fun afterTextChanged(s: Editable) = refresh()
                 override fun beforeTextChanged(s: CharSequence, a: Int, b: Int, c: Int) {}
                 override fun onTextChanged(s: CharSequence, a: Int, b: Int, c: Int) {}
             })
         }
-        search.background = round(0xFFEFEFEF.toInt(), 28)
-        root.addView(search, LinearLayout.LayoutParams(-1, dp(48)).apply { setMargins(dp(16), dp(6), dp(16), dp(6)) })
+        search.background = round(0xFFEFEFEF.toInt(), 24)
+        root.addView(search, LinearLayout.LayoutParams(-1, dp(42)).apply { setMargins(dp(14), dp(4), dp(14), dp(4)) })
         folderBar = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         val folderScroll = HorizontalScrollView(this).apply {
             isHorizontalScrollBarEnabled = false
             addView(folderBar)
         }
-        root.addView(folderScroll, -1, dp(44))
-        list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(0, 0, 0, dp(20)) }
+        root.addView(folderScroll, -1, dp(38))
+        list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(0, 0, 0, dp(16)) }
         root.addView(ScrollView(this).apply { addView(list) }, LinearLayout.LayoutParams(-1, 0, 1f))
         footer = LinearLayout(this)
-        root.addView(footer, -1, dp(52))
+        root.addView(footer, -1, dp(46))
         setContentView(root)
         refresh()
     }
@@ -83,14 +86,14 @@ class LibraryActivity : Activity() {
         val names = listOf<String?>(null) + folders
         names.forEach { f ->
             val active = folderFilter == f
-            val chip = label(f ?: "All", 13f).apply {
-                gravity = Gravity.CENTER; setPadding(dp(14), 0, dp(14), 0)
+            val chip = label(f ?: "All", 12.5f).apply {
+                gravity = Gravity.CENTER; setPadding(dp(12), 0, dp(12), 0)
                 setTextColor(if (active) ACCENT else 0xFF555555.toInt())
-                background = round(if (active) 0xFFE8EEFF.toInt() else 0xFFF2F2F2.toInt(), 17)
+                background = round(if (active) 0xFFE8EEFF.toInt() else 0xFFF2F2F2.toInt(), 15)
                 setOnClickListener { folderFilter = f; refresh() }
             }
-            folderBar.addView(chip, -2, dp(34))
-            (chip.layoutParams as LinearLayout.LayoutParams).setMargins(dp(6), 0, 0, 0)
+            folderBar.addView(chip, -2, dp(28))
+            (chip.layoutParams as LinearLayout.LayoutParams).setMargins(dp(4), 0, 0, 0)
         }
     }
 
@@ -105,9 +108,9 @@ class LibraryActivity : Activity() {
         )
         drawFooter(entries)
         if (entries.isEmpty()) {
-            list.addView(label("Nothing here yet", 18f).apply {
+            list.addView(label("Nothing here yet", 16f).apply {
                 gravity = Gravity.CENTER; setTextColor(0xFF999999.toInt())
-            }, -1, dp(200))
+            }, -1, dp(160))
             return
         }
         var day = ""
@@ -117,7 +120,7 @@ class LibraryActivity : Activity() {
             else e.folder.ifEmpty { "Bookmarks" }
             if (group != day) {
                 day = group
-                list.addView(label(group, 13f).apply { setTextColor(ACCENT) }, -1, dp(36))
+                list.addView(label(group, 12.5f).apply { setTextColor(ACCENT) }, -1, dp(32))
             }
             val mark = selected?.let { if (e.id in it) "●  " else "○  " } ?: ""
             val title = when (type) {
@@ -130,10 +133,11 @@ class LibraryActivity : Activity() {
                 "s" -> R.drawable.i_page
                 else -> R.drawable.i_star
             }
-            val row = label(mark + title, 15f).apply {
+            val row = label(mark + title, 14f).apply {
                 maxLines = 2; ellipsize = TextUtils.TruncateAt.END
                 setCompoundDrawablesRelativeWithIntrinsicBounds(icon, 0, 0, 0)
-                compoundDrawablePadding = dp(14)
+                compoundDrawablePadding = dp(12)
+                setPadding(dp(14), 0, dp(14), 0)
                 setOnClickListener {
                     val s = selected
                     if (s == null) {
@@ -147,14 +151,14 @@ class LibraryActivity : Activity() {
                     if (!s.remove(e.id)) s.add(e.id); refresh(); true
                 } }
             }
-            list.addView(row, -1, dp(64))
+            list.addView(row, -1, dp(54))
         }
     }
 
     private fun drawFooter(entries: List<Entry>) {
         footer.removeAllViews()
         fun button(name: String, click: () -> Unit) =
-            footer.addView(label(name, 15f).apply {
+            footer.addView(label(name, 14f).apply {
                 gravity = Gravity.CENTER; setTextColor(ACCENT); setOnClickListener { click() }
             }, LinearLayout.LayoutParams(0, -1, 1f))
         val s = selected

@@ -123,31 +123,31 @@ class MainActivity : Activity() {
             scaleType = ImageView.ScaleType.CENTER
             setImageResource(R.drawable.i_search)
         }
-        toolbar.addView(lead, dp(52), dp(52))
-        address = label("Homepage", 16f).apply {
-            setSingleLine(); ellipsize = TextUtils.TruncateAt.END; setPadding(dp(4), 0, dp(4), 0)
+        toolbar.addView(lead, dp(46), dp(48))
+        address = label("Homepage", 15f).apply {
+            setSingleLine(); ellipsize = TextUtils.TruncateAt.END; setPadding(dp(2), 0, dp(2), 0)
         }
-        toolbar.addView(address, LinearLayout.LayoutParams(0, dp(52), 1f))
+        toolbar.addView(address, LinearLayout.LayoutParams(0, dp(48), 1f))
         reload = ImageView(this).apply {
             scaleType = ImageView.ScaleType.CENTER
             setImageResource(R.drawable.i_qr)
         }
-        toolbar.addView(reload, dp(52), dp(52))
+        toolbar.addView(reload, dp(46), dp(48))
         progress = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal)
         navbar = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
         fun addNav(v: View) {
-            navbar.addView(v, LinearLayout.LayoutParams(0, dp(52), 1f))
+            navbar.addView(v, LinearLayout.LayoutParams(0, dp(46), 1f))
             attachNavGestures(v)
         }
         addNav(icon(R.drawable.i_back) { goBack() })
         addNav(icon(R.drawable.i_forward) { if (web.canGoForward()) web.goForward() })
         addNav(icon(R.drawable.i_home) { goHome() })
-        count = label("1", 12f).apply {
+        count = label("1", 11f).apply {
             gravity = Gravity.CENTER; setPadding(0, 0, 0, 0)
             background = round(0, 5, true, 0xFF222222.toInt())
         }
         addNav(FrameLayout(this).apply {
-            addView(count, FrameLayout.LayoutParams(dp(22), dp(22), Gravity.CENTER))
+            addView(count, FrameLayout.LayoutParams(dp(20), dp(20), Gravity.CENTER))
             setOnClickListener { showTabs() }
         })
         addNav(icon(R.drawable.i_menu) { showMenu() })
@@ -203,20 +203,20 @@ class MainActivity : Activity() {
         when (mode) {
             1 -> {
                 header.addView(toolbar)
-                header.addView(progress, -1, dp(3))
-                if (showTabBar) header.addView(tabStripScroll, -1, dp(38))
+                header.addView(progress, -1, dp(2))
+                if (showTabBar) header.addView(tabStripScroll, -1, dp(32))
                 header.addView(navbar)
             }
             2 -> {
-                if (showTabBar) footer.addView(tabStripScroll, -1, dp(38))
+                if (showTabBar) footer.addView(tabStripScroll, -1, dp(32))
                 footer.addView(toolbar)
-                footer.addView(progress, -1, dp(3))
+                footer.addView(progress, -1, dp(2))
                 footer.addView(navbar)
             }
             else -> {
                 header.addView(toolbar)
-                header.addView(progress, -1, dp(3))
-                if (showTabBar) header.addView(tabStripScroll, -1, dp(38))
+                header.addView(progress, -1, dp(2))
+                if (showTabBar) header.addView(tabStripScroll, -1, dp(32))
                 footer.addView(navbar)
             }
         }
@@ -338,6 +338,7 @@ class MainActivity : Activity() {
                     }
                 } catch (_: Exception) { }
                 if (blocked) {
+                    AdBlock.noteBlocked()
                     if (request.isForMainFrame) {
                         val html = AdBlock.blockedPageHtml(url)
                         return WebResourceResponse("text/html", "utf-8", 200, "OK", mapOf("Cache-Control" to "no-store"), html.byteInputStream())
@@ -363,7 +364,6 @@ class MainActivity : Activity() {
                     updateChrome(url)
                     progress.visibility = if (stt.page) View.VISIBLE else View.INVISIBLE
                 }
-                if (stt.page) injectPageTools(view, url)
                 if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
                     val js = buildDocumentJs()
                     if (js.isNotEmpty()) view.evaluateJavascript(js, null)
@@ -382,7 +382,10 @@ class MainActivity : Activity() {
                 }
                 if (stt.page) {
                     applySiteSettings(view, stt.lastHost)
-                    injectPageTools(view, url)
+                    if (!stt.injectedEarly) {
+                        stt.injectedEarly = true
+                        injectPageTools(view, url)
+                    }
                     if (!stt.reader && !stt.savedLoading) maybeOfferPasswordFill(view)
                 }
                 updateSnifferButton()
@@ -459,7 +462,7 @@ class MainActivity : Activity() {
                     progress.progress = newProgress
                     progress.visibility = if (stt.page && newProgress < 100) View.VISIBLE else View.INVISIBLE
                 }
-                if (stt.page && (newProgress == 20 || newProgress == 55) && !stt.injectedEarly) {
+                if (stt.page && newProgress >= 25 && !stt.injectedEarly) {
                     stt.injectedEarly = true
                     injectPageTools(view, view.url ?: "")
                 }
@@ -991,15 +994,15 @@ class MainActivity : Activity() {
             val st = state(w)
             val title = if (!st.page) (if (st.incognito) "Homepage • Incognito" else "Homepage")
             else (try { w.title } catch (_: Exception) { null } ?: try { w.url } catch (_: Exception) { null } ?: "Tab")
-            val tv = label(title, 12f).apply {
+            val tv = label(title, 11f).apply {
                 setSingleLine(); ellipsize = TextUtils.TruncateAt.END
-                setPadding(dp(12), 0, dp(12), 0)
+                setPadding(dp(10), 0, dp(10), 0)
                 gravity = Gravity.CENTER
                 setTextColor(if (w === web) ACCENT else 0xFF666666.toInt())
-                background = round(if (w === web) 0xFFE8EEFF.toInt() else 0xFFF4F4F4.toInt(), 16)
+                background = round(if (w === web) 0xFFE8EEFF.toInt() else 0xFFF4F4F4.toInt(), 14)
                 setOnClickListener { web = w; render(); if (state(w).page) applySiteSettings(w, currentHostOf(w)) }
             }
-            tabStrip.addView(tv, LinearLayout.LayoutParams(-2, dp(32)).apply { setMargins(dp(4), dp(3), dp(4), dp(3)) })
+            tabStrip.addView(tv, LinearLayout.LayoutParams(-2, dp(26)).apply { setMargins(dp(3), dp(3), dp(3), dp(3)) })
         }
     }
 
@@ -1022,8 +1025,8 @@ class MainActivity : Activity() {
             floatingBtn = b
         }
         if (b.parent == null) {
-            val lp = FrameLayout.LayoutParams(dp(48), dp(48), Gravity.BOTTOM or Gravity.END).apply {
-                setMargins(dp(16), dp(16), dp(16), dp(16))
+            val lp = FrameLayout.LayoutParams(dp(42), dp(42), Gravity.BOTTOM or Gravity.END).apply {
+                setMargins(dp(14), dp(14), dp(14), dp(14))
             }
             holder.addView(b, lp)
         }
@@ -1058,8 +1061,8 @@ class MainActivity : Activity() {
             snifferBtn = b
         }
         if (b.parent == null) {
-            val lp = FrameLayout.LayoutParams(dp(44), dp(44), Gravity.TOP or Gravity.END).apply {
-                setMargins(dp(12), dp(12), dp(12), dp(12))
+            val lp = FrameLayout.LayoutParams(dp(38), dp(38), Gravity.TOP or Gravity.END).apply {
+                setMargins(dp(10), dp(10), dp(10), dp(10))
             }
             holder.addView(b, lp)
         }
@@ -1186,25 +1189,25 @@ class MainActivity : Activity() {
         val isSearch = engines.values.any { url.startsWith(it.substringBefore('?')) }
         val query = if (isSearch) try { Uri.parse(url).getQueryParameter("q") ?: url } catch (_: Exception) { url } else url
         val input = EditText(this).apply {
-            hint = "Search or type URL"; textSize = 16f; background = null; gravity = Gravity.TOP
+            hint = "Search or type URL"; textSize = 15f; background = null; gravity = Gravity.TOP
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
             setRawInputType(InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI)
             imeOptions = EditorInfo.IME_ACTION_GO
             maxLines = 1; setHorizontallyScrolling(true)
-            setPadding(dp(12), dp(14), dp(12), dp(14))
+            setPadding(dp(10), dp(10), dp(10), dp(10))
         }
         fun go() { val t = input.text.toString(); dialog.dismiss(); open(t) }
         input.setOnEditorActionListener { _, _, _ -> go(); true }
         val content = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL; background = round(-1, 24)
+            orientation = LinearLayout.VERTICAL; background = round(-1, 20)
             setOnClickListener { dialog.dismiss() }
         }
         val row = LinearLayout(this)
         val space = View(this)
         var big = false
-        row.addView(ImageView(this).apply { setImageResource(R.drawable.i_search); scaleType = ImageView.ScaleType.CENTER }, dp(48), dp(52))
+        row.addView(ImageView(this).apply { setImageResource(R.drawable.i_search); scaleType = ImageView.ScaleType.CENTER }, dp(42), dp(46))
         row.addView(input, LinearLayout.LayoutParams(0, -2, 1f))
-        row.addView(icon(R.drawable.i_close) { input.setText("") }, dp(44), dp(52))
+        row.addView(icon(R.drawable.i_close) { input.setText("") }, dp(38), dp(46))
         lateinit var toggle: ImageView
         toggle = icon(R.drawable.i_expand) {
             big = !big
@@ -1219,8 +1222,8 @@ class MainActivity : Activity() {
             toggle.setImageResource(if (big) R.drawable.i_collapse else R.drawable.i_expand)
             dialog.window?.setLayout(-1, if (big) -1 else -2)
         }
-        row.addView(toggle, dp(44), dp(52))
-        row.addView(icon(R.drawable.i_forward) { go() }, dp(48), dp(52))
+        row.addView(toggle, dp(38), dp(46))
+        row.addView(icon(R.drawable.i_forward) { go() }, dp(42), dp(46))
         content.addView(row)
         val suggestions = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         input.addTextChangedListener(object : TextWatcher {
@@ -1229,16 +1232,16 @@ class MainActivity : Activity() {
                 val t = s.toString()
                 if (t.isBlank() || t == query) return
                 db.list("h", t, 5).forEach { e ->
-                    suggestions.addView(label("${e.title}\n${e.url}", 14f).apply {
+                    suggestions.addView(label("${e.title}\n${e.url}", 13f).apply {
                         maxLines = 2; ellipsize = TextUtils.TruncateAt.END
                         setOnClickListener { dialog.dismiss(); open(e.url) }
-                    }, -1, dp(60))
+                    }, -1, dp(50))
                 }
                 suggest(t) { words ->
                     if (input.text.toString() == t) words.forEach { word ->
-                        suggestions.addView(label(word, 15f).apply {
+                        suggestions.addView(label(word, 14f).apply {
                             setOnClickListener { dialog.dismiss(); open(word) }
-                        }, -1, dp(52))
+                        }, -1, dp(44))
                     }
                 }
             }
@@ -1247,11 +1250,11 @@ class MainActivity : Activity() {
         })
         if (page) {
             val current = LinearLayout(this)
-            current.addView(label("${try { web.title } catch (_: Exception) { null } ?: ""}\n$url", 14f).apply {
+            current.addView(label("${try { web.title } catch (_: Exception) { null } ?: ""}\n$url", 13f).apply {
                 maxLines = 2; ellipsize = TextUtils.TruncateAt.END
                 setOnClickListener { dialog.dismiss() }
-            }, LinearLayout.LayoutParams(0, dp(64), 1f))
-            current.addView(icon(R.drawable.i_fill) { input.setText(url); input.setSelection(url.length) }, dp(48), dp(64))
+            }, LinearLayout.LayoutParams(0, dp(52), 1f))
+            current.addView(icon(R.drawable.i_fill) { input.setText(url); input.setSelection(url.length) }, dp(42), dp(52))
             content.addView(current)
         }
         content.addView(suggestions)
@@ -1377,22 +1380,22 @@ class MainActivity : Activity() {
             }
         }
         val box = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL; background = round(-1, 24); setPadding(0, dp(8), 0, dp(8))
+            orientation = LinearLayout.VERTICAL; background = round(-1, 20); setPadding(0, dp(6), 0, dp(6))
         }
         lateinit var dialog: Dialog
         enabledContextItems().forEach { (name, icon) ->
             val action = actions[name]
-            box.addView(label(name, 15f).apply {
-                setCompoundDrawablesRelativeWithIntrinsicBounds(icon, 0, 0, 0); compoundDrawablePadding = dp(20)
+            box.addView(label(name, 14.5f).apply {
+                setCompoundDrawablesRelativeWithIntrinsicBounds(icon, 0, 0, 0); compoundDrawablePadding = dp(16)
                 if (action == null) alpha = .35f else setOnClickListener { dialog.dismiss(); action() }
-            }, -1, dp(48))
+            }, -1, dp(44))
         }
         dialog = Dialog(this)
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
         dialog.setContentView(ScrollView(this).apply { addView(box) })
         dialog.window?.setBackgroundDrawableResource(android.R.color.transparent)
         dialog.show()
-        dialog.window?.setLayout(dp(270), -2)
+        dialog.window?.setLayout(dp(245), -2)
     }
 
     // ------------------------------------------------------------------ Page tools
@@ -1402,12 +1405,12 @@ class MainActivity : Activity() {
         val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(0, dp(12), 0, dp(12)) }
         val title = try { web.title } catch (_: Exception) { null } ?: ""
         val url = try { web.url } catch (_: Exception) { null } ?: ""
-        box.addView(label("$title\n$url", 15f).apply { maxLines = 4 }, -1, -2)
+        box.addView(label("$title\n$url", 14f).apply { maxLines = 4 }, -1, -2)
         fun link(name: String, onClick: () -> Unit) {
-            box.addView(label(name, 14f).apply {
+            box.addView(label(name, 13.5f).apply {
                 setTextColor(ACCENT)
                 setOnClickListener { onClick() }
-            }, -1, dp(52))
+            }, -1, dp(46))
         }
         link("View certificate") {
             val text = web.certificate?.let { "Issued to: ${it.issuedTo.cName}\nIssued by: ${it.issuedBy.cName}\nValid until: ${it.validNotAfterDate}" }
@@ -1474,9 +1477,9 @@ class MainActivity : Activity() {
     private fun findInPage() {
         if (!state(web).page) return
         val box = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(dp(16), dp(8), dp(16), 0) }
-        val input = EditText(this).apply { hint = "Find in page"; setSingleLine(); setPadding(dp(8), 0, dp(8), 0) }
-        val status = TextView(this).apply { textSize = 12f; setTextColor(MUTED); setPadding(dp(8), 0, 0, 0) }
-        box.addView(input, LinearLayout.LayoutParams(0, dp(48), 1f))
+        val input = EditText(this).apply { hint = "Find in page"; setSingleLine(); textSize = 14f; setPadding(dp(6), 0, dp(6), 0) }
+        val status = TextView(this).apply { textSize = 11.5f; setTextColor(MUTED); setPadding(dp(6), 0, 0, 0) }
+        box.addView(input, LinearLayout.LayoutParams(0, dp(42), 1f))
         box.addView(status, -2, -2)
         var query = ""
         web.setFindListener { active, total, _ -> status.text = if (total == 0) "0/0" else "${active + 1}/$total" }
@@ -1824,28 +1827,28 @@ class MainActivity : Activity() {
     // ------------------------------------------------------------------ Menus
 
     private fun showTabs() {
-        val listView = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(0, dp(12), 0, dp(12)) }
+        val listView = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(0, dp(8), 0, dp(8)) }
         lateinit var dialog: Dialog
         tabs.forEach { w ->
             val st = state(w)
             val row = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
             val title = if (!st.page) (if (st.incognito) "Homepage (Incognito)" else "Homepage")
             else (try { w.title } catch (_: Exception) { null } ?: try { w.url } catch (_: Exception) { null } ?: "Tab")
-            val name = label((if (st.incognito) "🕶 " else "") + title).apply {
+            val name = label((if (st.incognito) "🕶 " else "") + title, 14.5f).apply {
                 setSingleLine(); ellipsize = TextUtils.TruncateAt.END
                 if (w === web) setTextColor(ACCENT)
                 setOnClickListener { web = w; render(); dialog.dismiss() }
             }
-            row.addView(name, LinearLayout.LayoutParams(0, dp(52), 1f))
+            row.addView(name, LinearLayout.LayoutParams(0, dp(46), 1f))
             row.addView(icon(R.drawable.i_close) {
                 dialog.dismiss()
                 closeTab(w)
                 if (tabs.isNotEmpty()) showTabs()
-            }, dp(52), dp(52))
+            }, dp(46), dp(46))
             listView.addView(row)
         }
         val addRow = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
-        addRow.addView(icon(R.drawable.i_plus) { dialog.dismiss(); newTab() }, -1, dp(52))
+        addRow.addView(icon(R.drawable.i_plus) { dialog.dismiss(); newTab() }, -1, dp(46))
         listView.addView(addRow)
         dialog = sheet(ScrollView(this).apply { addView(listView) })
     }
@@ -1896,11 +1899,11 @@ class MainActivity : Activity() {
             val grid = GridLayout(this).apply { columnCount = 5 }
             chunk.forEach { (name, icon, action) ->
                 val cell = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL }
-                cell.addView(ImageView(this).apply { setImageResource(icon) }, dp(30), dp(30))
-                cell.addView(label(name, 11f).apply { gravity = Gravity.CENTER; setPadding(0, dp(6), 0, 0); maxLines = 2; ellipsize = TextUtils.TruncateAt.END }, -1, -2)
+                cell.addView(ImageView(this).apply { setImageResource(icon) }, dp(26), dp(26))
+                cell.addView(label(name, 10.5f).apply { gravity = Gravity.CENTER; setPadding(0, dp(4), 0, 0); maxLines = 2; ellipsize = TextUtils.TruncateAt.END; setLineSpacing(0f, 1.05f) }, -1, -2)
                 if (action == null) cell.alpha = .35f
                 cell.setOnClickListener { action?.let { dialog.dismiss(); it() } }
-                grid.addView(cell, ViewGroup.LayoutParams(width / 5, dp(88)))
+                grid.addView(cell, ViewGroup.LayoutParams(width / 5, dp(74)))
             }
             pages.addView(grid, width, -2)
         }
@@ -1922,14 +1925,14 @@ class MainActivity : Activity() {
         for (i in 0 until pages.childCount) (pages.getChildAt(i) as GridLayout).let { g ->
             for (j in 0 until g.childCount) g.getChildAt(j).setOnTouchListener(swipe)
         }
-        val content = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(0, dp(20), 0, dp(8)) }
+        val content = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(0, dp(14), 0, dp(6)) }
         content.addView(scroller)
         val foot = LinearLayout(this).apply { gravity = Gravity.END }
         foot.addView(icon(R.drawable.i_power) {
             wipe((prefs.getString("exit", "0000") ?: "0000").padEnd(5, '0'))
             finishAndRemoveTask()
-        }, dp(72), dp(48))
-        foot.addView(icon(R.drawable.i_close) { dialog.dismiss() }, dp(72), dp(48))
+        }, dp(64), dp(42))
+        foot.addView(icon(R.drawable.i_close) { dialog.dismiss() }, dp(64), dp(42))
         content.addView(foot)
         dialog = sheet(content)
     }

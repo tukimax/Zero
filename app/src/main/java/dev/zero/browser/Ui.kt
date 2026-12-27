@@ -23,14 +23,14 @@ fun Context.icon(res: Int, click: () -> Unit) = ImageView(this).apply {
     setOnClickListener { click() }
 }
 
-fun Context.label(t: String, size: Float = 16f) = TextView(this).apply {
+fun Context.label(t: String, size: Float = 15f) = TextView(this).apply {
     text = t; textSize = size; setTextColor(TEXT)
     gravity = Gravity.CENTER_VERTICAL; setPadding(dp(16), 0, dp(16), 0)
 }
 
 fun Activity.sheet(content: View): Dialog = Dialog(this).apply {
     requestWindowFeature(Window.FEATURE_NO_TITLE)
-    content.background = round(-1, 24)
+    content.background = round(-1, 20)
     setContentView(content)
     window?.apply {
         setBackgroundDrawableResource(android.R.color.transparent)

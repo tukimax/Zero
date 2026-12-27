@@ -54,29 +54,39 @@ class ScreenActivity : Activity() {
             return
         }
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; fitsSystemWindows = true; setBackgroundColor(-1) }
+        val headWrap = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         val head = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
-        head.addView(icon(R.drawable.i_back) { finish() }, dp(52), dp(56))
-        head.addView(label(title0, 20f), -2, dp(56))
+        head.addView(icon(R.drawable.i_back) { finish() }, dp(44), dp(48))
+        head.addView(label(title0, 18f).apply { setPadding(0, 0, 0, 0) }, -2, dp(48))
         head.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
         when (title0) {
-            "User-agent" -> head.addView(icon(R.drawable.i_plus) { addUserAgentDialog() }, dp(52), dp(56))
-            "Font" -> head.addView(icon(R.drawable.i_plus) { pickFont() }, dp(52), dp(56))
-            "Customize menu" -> head.addView(label("RESET", 14f).apply {
-                setTextColor(0xFFC0392B.toInt()); setOnClickListener {
+            "User-agent" -> head.addView(icon(R.drawable.i_plus) { addUserAgentDialog() }, dp(44), dp(48))
+            "Font" -> head.addView(icon(R.drawable.i_plus) { pickFont() }, dp(44), dp(48))
+            "Filter subscriptions" -> {
+                head.addView(icon(R.drawable.i_plus) { addSubscriptionDialog() }, dp(40), dp(48))
+                head.addView(label("UPDATE", 13f).apply {
+                    setTextColor(ACCENT); setPadding(dp(4), 0, dp(12), 0)
+                    setOnClickListener { updateSubscriptionsUi() }
+                }, -2, dp(48))
+            }
+            "Customize menu" -> head.addView(label("RESET", 13f).apply {
+                setTextColor(0xFFC0392B.toInt()); setPadding(dp(8), 0, dp(12), 0); setOnClickListener {
                     store.edit().remove("menu").apply(); changed = true; renderScreen()
                 }
-            }, -2, dp(56))
-            "Customize context menu" -> head.addView(label("RESET", 14f).apply {
-                setTextColor(0xFFC0392B.toInt()); setOnClickListener {
+            }, -2, dp(48))
+            "Customize context menu" -> head.addView(label("RESET", 13f).apply {
+                setTextColor(0xFFC0392B.toInt()); setPadding(dp(8), 0, dp(12), 0); setOnClickListener {
                     store.edit().remove("ctxmenu").apply(); changed = true; renderScreen()
                 }
-            }, -2, dp(56))
+            }, -2, dp(48))
         }
-        root.addView(head)
+        headWrap.addView(head, -1, dp(48))
+        headWrap.addView(View(this).apply { setBackgroundColor(0xFFEEEEEE.toInt()) }, -1, dp(1))
+        root.addView(headWrap)
         if (title0 == "Settings") {
             val box = EditText(this).apply {
-                hint = "Search"; setSingleLine(); background = round(0xFFEFEFEF.toInt(), 28)
-                setPadding(dp(20), 0, dp(20), 0)
+                hint = "Search"; setSingleLine(); textSize = 14f; background = round(0xFFEFEFEF.toInt(), 24)
+                setPadding(dp(16), 0, dp(16), 0)
                 addTextChangedListener(object : TextWatcher {
                     override fun afterTextChanged(s: Editable) = renderScreen()
                     override fun beforeTextChanged(s: CharSequence, a: Int, b: Int, c: Int) {}
@@ -84,9 +94,9 @@ class ScreenActivity : Activity() {
                 })
             }
             search = box
-            root.addView(box, LinearLayout.LayoutParams(-1, dp(48)).apply { setMargins(dp(16), dp(4), dp(16), dp(8)) })
+            root.addView(box, LinearLayout.LayoutParams(-1, dp(42)).apply { setMargins(dp(14), dp(4), dp(14), dp(6)) })
         }
-        list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(0, 0, 0, dp(32)) }
+        list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(0, 0, 0, dp(24)) }
         root.addView(ScrollView(this).apply { addView(list) }, LinearLayout.LayoutParams(-1, 0, 1f))
         setContentView(root)
         renderScreen()
@@ -102,13 +112,13 @@ class ScreenActivity : Activity() {
     }
 
     private fun add(text: CharSequence, icon: Int = 0, enabled: Boolean = true, end: Int = 0, click: () -> Unit = {}) {
-        list.addView(label("").apply {
+        list.addView(label("", 15f).apply {
             this.text = text
             alpha = if (enabled) 1f else .4f
             setCompoundDrawablesRelativeWithIntrinsicBounds(icon, 0, end, 0)
-            compoundDrawablePadding = dp(22)
-            minHeight = dp(62)
-            setPadding(dp(18), dp(8), dp(18), dp(8))
+            compoundDrawablePadding = dp(18)
+            minHeight = dp(56)
+            setPadding(dp(16), dp(7), dp(16), dp(7))
             if (enabled) setOnClickListener { click() }
         }, -1, -2)
     }
@@ -118,20 +128,20 @@ class ScreenActivity : Activity() {
     }
 
     private fun two(name: String, value: String): CharSequence = SpannableString("$name\n$value").apply {
-        setSpan(RelativeSizeSpan(.85f), name.length, length, 0)
+        setSpan(RelativeSizeSpan(.82f), name.length, length, 0)
         setSpan(ForegroundColorSpan(0xFF777777.toInt()), name.length, length, 0)
     }
 
     private fun header(text: String) {
-        list.addView(label(text, 13f).apply {
+        list.addView(label(text, 12.5f).apply {
             setTextColor(ACCENT); typeface = Typeface.DEFAULT_BOLD
-            gravity = Gravity.BOTTOM; setPadding(dp(18), dp(14), dp(18), dp(4))
-        }, -1, dp(42))
+            gravity = Gravity.BOTTOM; setPadding(dp(16), dp(10), dp(16), dp(3))
+        }, -1, dp(34))
     }
 
     private fun note(text: String) {
-        list.addView(label(text, 12f).apply {
-            setTextColor(MUTED); setPadding(dp(18), dp(8), dp(18), dp(8)); gravity = Gravity.TOP
+        list.addView(label(text, 11.5f).apply {
+            setTextColor(MUTED); setPadding(dp(16), dp(6), dp(16), dp(6)); gravity = Gravity.TOP
             setLineSpacing(0f, 1.2f)
         }, -1, -2)
     }
@@ -206,11 +216,11 @@ class ScreenActivity : Activity() {
         )
         if (q.isEmpty()) {
             main.forEach { r ->
-                list.addView(label(r.name, 18f).apply {
+                list.addView(label(r.name, 17f).apply {
                     setCompoundDrawablesRelativeWithIntrinsicBounds(r.icon, 0, 0, 0)
-                    compoundDrawablePadding = dp(22); setPadding(dp(18), 0, dp(18), 0)
+                    compoundDrawablePadding = dp(18); setPadding(dp(18), 0, dp(18), 0)
                     setOnClickListener { open(r.screen) }
-                }, -1, dp(76))
+                }, -1, dp(64))
             }
             return
         }
@@ -243,7 +253,7 @@ class ScreenActivity : Activity() {
     private fun generalScreen() {
         addRow("User-agent", store.getString("ua", "Default"), click = { open("User-agent") })
         addRow("Clear data") { clearDataDialog("Clear data", "11001") { wipe(it) } }
-        addRow("Ad blocking", AdBlock.stats(this)) { open("Ad blocking") }
+        addRow("Ad blocking") { open("Ad blocking") }
         addRow("Site configuration") { open("Site configuration") }
         addRow("Password manager") { open("Password manager") }
         addRow("Night mode") { open("Night mode") }
@@ -491,7 +501,7 @@ class ScreenActivity : Activity() {
         header("Appearance")
         val themeRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(18), dp(8), dp(18), dp(8))
+            setPadding(dp(16), dp(6), dp(16), dp(6))
         }
         val selectedTheme = store.getInt("reader_theme", 0).coerceIn(0, readerThemes.lastIndex)
         readerThemes.forEachIndexed { i, theme ->
@@ -499,16 +509,16 @@ class ScreenActivity : Activity() {
             c.setOnClickListener {
                 store.edit().putInt("reader_theme", i).apply(); changed = true; renderScreen()
             }
-            themeRow.addView(c, LinearLayout.LayoutParams(dp(46), dp(34)).apply { setMargins(dp(4), 0, dp(4), 0) })
+            themeRow.addView(c, LinearLayout.LayoutParams(dp(40), dp(30)).apply { setMargins(dp(4), 0, dp(4), 0) })
         }
-        list.addView(themeRow, -1, dp(58))
+        list.addView(themeRow, -1, dp(48))
         val size = store.getInt("reader_size", 17).coerceIn(12, 32)
-        val sizeBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(18), dp(8), dp(18), dp(8)) }
-        val title = label("Text size", 16f).apply { setPadding(0, 0, 0, 0) }
+        val sizeBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(6), dp(16), dp(6)) }
+        val title = label("Text size", 15f).apply { setPadding(0, 0, 0, 0) }
         sizeBox.addView(title)
-        val sizeLabel = label("${size}px", 15f).apply {
-            setTextColor(MUTED); setPadding(0, dp(4), 0, dp(4))
-            background = round(0xFFEFEFEF.toInt(), 12); setPadding(dp(14), dp(10), dp(14), dp(10))
+        val sizeLabel = label("${size}px", 14f).apply {
+            setTextColor(MUTED)
+            background = round(0xFFEFEFEF.toInt(), 10); setPadding(dp(12), dp(7), dp(12), dp(7))
         }
         sizeBox.addView(sizeLabel)
         val seek = SeekBar(this).apply { max = 20; progress = size - 12 }
@@ -522,17 +532,17 @@ class ScreenActivity : Activity() {
             override fun onStartTrackingTouch(s: SeekBar?) {}
             override fun onStopTrackingTouch(s: SeekBar?) {}
         })
-        sizeBox.addView(seek, LinearLayout.LayoutParams(-1, dp(40)))
+        sizeBox.addView(seek, LinearLayout.LayoutParams(-1, dp(34)))
         list.addView(sizeBox, -1, -2)
         val theme = readerThemes[selectedTheme]
         val preview = TextView(this).apply {
             text = "Less is more."
             setTextColor(android.graphics.Color.parseColor(theme.second))
             setBackgroundColor(android.graphics.Color.parseColor(theme.first))
-            setPadding(dp(18), dp(20), dp(18), dp(20))
+            setPadding(dp(16), dp(14), dp(16), dp(14))
             textSize = (size * 0.85f).coerceIn(12f, 26f)
         }
-        list.addView(preview, LinearLayout.LayoutParams(-1, dp(80)).apply { setMargins(dp(18), dp(6), dp(18), dp(8)) })
+        list.addView(preview, LinearLayout.LayoutParams(-1, dp(62)).apply { setMargins(dp(16), dp(4), dp(16), dp(6)) })
         addRow("Custom reader CSS") {
             val input = EditText(this).apply {
                 setText(store.getString("reader_css", "") ?: "")
@@ -548,21 +558,21 @@ class ScreenActivity : Activity() {
     private fun toolbarScreen() {
         val preview = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = round(-1, 24, true, 0xFFDDDDDD.toInt())
-            setPadding(dp(8), dp(8), dp(8), dp(8))
+            background = round(-1, 20, true, 0xFFDDDDDD.toInt())
+            setPadding(dp(6), dp(6), dp(6), dp(6))
         }
         val top = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
-        top.addView(ImageView(this).apply { setImageResource(R.drawable.i_search) }, dp(36), dp(40))
-        top.addView(label("Webpage", 15f), LinearLayout.LayoutParams(0, dp(40), 1f))
-        top.addView(ImageView(this).apply { setImageResource(R.drawable.i_reload) }, dp(36), dp(40))
-        preview.addView(top, -1, dp(44))
-        preview.addView(View(this).apply { setBackgroundColor(0xFFF0F0F0.toInt()) }, -1, dp(110))
+        top.addView(ImageView(this).apply { setImageResource(R.drawable.i_search) }, dp(32), dp(36))
+        top.addView(label("Webpage", 14f), LinearLayout.LayoutParams(0, dp(36), 1f))
+        top.addView(ImageView(this).apply { setImageResource(R.drawable.i_reload) }, dp(32), dp(36))
+        preview.addView(top, -1, dp(38))
+        preview.addView(View(this).apply { setBackgroundColor(0xFFF0F0F0.toInt()) }, -1, dp(90))
         val bottom = LinearLayout(this).apply { gravity = Gravity.CENTER }
         listOf(R.drawable.i_back, R.drawable.i_forward, R.drawable.i_home, R.drawable.i_apps, R.drawable.i_menu).forEach { r ->
-            bottom.addView(ImageView(this).apply { setImageResource(r) }, LinearLayout.LayoutParams(0, dp(40), 1f))
+            bottom.addView(ImageView(this).apply { setImageResource(r) }, LinearLayout.LayoutParams(0, dp(36), 1f))
         }
-        preview.addView(bottom, -1, dp(44))
-        list.addView(preview, LinearLayout.LayoutParams(-1, dp(220)).apply { setMargins(dp(32), dp(12), dp(32), dp(16)) })
+        preview.addView(bottom, -1, dp(38))
+        list.addView(preview, LinearLayout.LayoutParams(-1, dp(182)).apply { setMargins(dp(28), dp(10), dp(28), dp(12)) })
         chooseRow("Toolbar UI mode", null, arrayOf("Sandwich", "Top", "Bottom")[store.getInt("toolbar_mode", 0).coerceIn(0, 2)], arrayOf("Sandwich", "Top", "Bottom")) {
             store.edit().putInt("toolbar_mode", arrayOf("Sandwich", "Top", "Bottom").indexOf(it)).apply()
         }
@@ -586,10 +596,10 @@ class ScreenActivity : Activity() {
         val width = resources.displayMetrics.widthPixels / 5
         val grid = GridLayout(this).apply { columnCount = 5 }
         names.forEach { name ->
-            val cell = label(name, 11f).apply {
-                gravity = Gravity.CENTER_HORIZONTAL; setPadding(dp(2), dp(8), dp(2), 0)
+            val cell = label(name, 10.5f).apply {
+                gravity = Gravity.CENTER_HORIZONTAL; setPadding(dp(2), dp(5), dp(2), 0)
                 setCompoundDrawablesWithIntrinsicBounds(0, icons[name] ?: R.drawable.i_page, 0, 0)
-                compoundDrawablePadding = dp(6)
+                compoundDrawablePadding = dp(4)
                 setOnLongClickListener { startDragAndDrop(null, View.DragShadowBuilder(this), name, 0); true }
                 setOnDragListener { _, event ->
                     val from = event.localState as? String
@@ -604,7 +614,7 @@ class ScreenActivity : Activity() {
                     true
                 }
             }
-            grid.addView(cell, ViewGroup.LayoutParams(width, dp(88)))
+            grid.addView(cell, ViewGroup.LayoutParams(width, dp(74)))
         }
         list.addView(grid, -1, -2)
     }
@@ -634,9 +644,9 @@ class ScreenActivity : Activity() {
     // ------------------------------------------------------------------ Ad blocking
 
     private fun adblockScreen() {
-        val enabled = store.getBoolean("adblock", true)
-        addRow("Ad blocking", "Enabled: ${AdBlock.stats(this)}", end = if (enabled) R.drawable.i_on else R.drawable.i_off) {
-            val now = !store.getBoolean("adblock", true)
+        val enabled = store.prefBool("adblock", true)
+        addRow("Ad blocking", "Enabled: ${AdBlock.blockedCount()} ads blocked", end = if (enabled) R.drawable.i_on else R.drawable.i_off) {
+            val now = !store.prefBool("adblock", true)
             store.edit().putBoolean("adblock", now).apply()
             changed = true
             AdBlock.rebuildAsync(this)
@@ -648,23 +658,20 @@ class ScreenActivity : Activity() {
         addRow("Custom filters", "Including custom filters and marked ads") { open("Custom filters") }
         addRow("Filter subscriptions", "Subscribe to Adblock Plus filter lists") { open("Filter subscriptions") }
         toggleRow("Expand webpage content automatically", "Expand collapsed content automatically when open a webpage", "expand_content", true)
-        header("Filter status")
-        addRow("Loaded filters", AdBlock.stats(this)) { AdBlock.rebuildAsync(this) { Toast.makeText(this, "Filters reloaded", Toast.LENGTH_SHORT).show(); renderScreen() } }
-        addRow("uBlock Origin filters", AdBlock.UBLOCK_FILTERS) { open("Filter subscriptions") }
     }
 
     private fun customFiltersScreen() {
-        note("One filter per line. Supports Adblock/uBlock network rules, cosmetic filters (domain##selector), exceptions (@@) and common scriptlets. Rules marked with \"Mark as ad\" are saved here.")
+        note("One filter per line. Supports Adblock Plus / uBlock Origin compatible network rules, cosmetic filters (domain##selector), exceptions (@@) and common scriptlets. Rules marked with \"Mark as ad\" are saved here.")
         val input = EditText(this).apply {
             setText(AdBlock.customFilters(this@ScreenActivity))
             gravity = Gravity.TOP or Gravity.START
             typeface = Typeface.MONOSPACE
-            textSize = 13f
-            setPadding(dp(14), dp(12), dp(14), dp(12))
-            minLines = 12
+            textSize = 12.5f
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            minLines = 10
             background = round(0xFFF4F4F4.toInt(), 12, true, 0xFFDDDDDD.toInt())
         }
-        list.addView(input, LinearLayout.LayoutParams(-1, dp(340)).apply { setMargins(dp(16), dp(8), dp(16), dp(8)) })
+        list.addView(input, LinearLayout.LayoutParams(-1, dp(290)).apply { setMargins(dp(14), dp(8), dp(14), dp(6)) })
         addRow("Save filters") {
             AdBlock.saveCustomFilters(this, input.text.toString())
             changed = true
@@ -672,37 +679,58 @@ class ScreenActivity : Activity() {
         }
     }
 
+    private fun addSubscriptionDialog() {
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(20), 0, dp(20), 0) }
+        val name = EditText(this).apply { hint = "Name" }
+        val url = EditText(this).apply { hint = "https://example.com/filters.txt"; setSingleLine() }
+        box.addView(name); box.addView(url)
+        AlertDialog.Builder(this).setTitle("Add subscription").setView(box)
+            .setPositiveButton("Add") { _, _ ->
+                val u = url.text.toString().trim()
+                if (u.startsWith("http://") || u.startsWith("https://")) {
+                    Toast.makeText(this, "Adding subscription…", Toast.LENGTH_SHORT).show()
+                    AdBlock.addSubscription(this, name.text.toString().trim().ifEmpty { u }, u) {
+                        changed = true
+                        renderScreen()
+                    }
+                    changed = true
+                    renderScreen()
+                } else Toast.makeText(this, "Enter a valid http(s) URL", Toast.LENGTH_SHORT).show()
+            }.setNegativeButton("Cancel", null).show()
+    }
+
+    private fun updateSubscriptionsUi() {
+        Toast.makeText(this, "Updating filter lists…", Toast.LENGTH_SHORT).show()
+        AdBlock.updateAll(this) { ok, failed ->
+            changed = true
+            Toast.makeText(this, "Updated $ok lists" + if (failed > 0) ", $failed failed" else "", Toast.LENGTH_SHORT).show()
+            renderScreen()
+        }
+    }
+
     private fun subscriptionsScreen() {
-        addRow("Update all", "Download latest versions of enabled filter lists") {
-            Toast.makeText(this, "Updating filter lists…", Toast.LENGTH_SHORT).show()
-            AdBlock.updateAll(this) { ok, failed ->
-                changed = true
-                Toast.makeText(this, "Updated $ok lists" + if (failed > 0) ", $failed failed" else "", Toast.LENGTH_SHORT).show()
-                renderScreen()
-            }
+        val intervals = arrayOf("Never", "1 day", "3 days", "7 days")
+        val curInterval = store.getString("adblock_update_interval", "3 days") ?: "3 days"
+        addRow("Update interval", curInterval) {
+            AlertDialog.Builder(this).setTitle("Update interval")
+                .setSingleChoiceItems(intervals, intervals.indexOf(curInterval).coerceAtLeast(0)) { d, i ->
+                    d.dismiss(); store.edit().putString("adblock_update_interval", intervals[i]).apply()
+                    changed = true; renderScreen()
+                }.show()
         }
-        addRow("Add subscription", "Add a custom Adblock Plus compatible filter list URL") {
-            val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(20), 0, dp(20), 0) }
-            val name = EditText(this).apply { hint = "Name" }
-            val url = EditText(this).apply { hint = "https://example.com/filters.txt"; setSingleLine() }
-            box.addView(name); box.addView(url)
-            AlertDialog.Builder(this).setTitle("Add subscription").setView(box)
-                .setPositiveButton("Add") { _, _ ->
-                    val u = url.text.toString().trim()
-                    if (u.startsWith("http://") || u.startsWith("https://")) {
-                        AdBlock.addSubscription(this, name.text.toString().trim().ifEmpty { u }, u)
-                        changed = true; renderScreen()
-                    } else Toast.makeText(this, "Enter a valid http(s) URL", Toast.LENGTH_SHORT).show()
-                }.setNegativeButton("Cancel", null).show()
-        }
+        header("Filter subscriptions")
         val subs = AdBlock.subscriptions(this)
         val df = DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT)
         subs.forEach { s ->
-            val updated = if (s.updated > 0) df.format(Date(s.updated)) else "Not downloaded yet"
-            val sub = (if (s.enabled) "Enabled" else "Disabled") + " • ${s.rules} rules • $updated\n${s.url}"
+            val updated = if (s.updated > 0) "updated ${df.format(Date(s.updated))}" else "has not been updated"
+            val sub = "${s.rules} filters, $updated"
             addRow(s.name, sub, end = if (s.enabled) R.drawable.i_on else R.drawable.i_off) {
-                AdBlock.setSubscriptionEnabled(this, s.url, !s.enabled)
-                changed = true; renderScreen()
+                AdBlock.setSubscriptionEnabled(this, s.url, !s.enabled) {
+                    changed = true
+                    renderScreen()
+                }
+                changed = true
+                renderScreen()
             }
             val row = list.getChildAt(list.childCount - 1)
             row.setOnLongClickListener {
@@ -714,7 +742,6 @@ class ScreenActivity : Activity() {
                 true
             }
         }
-        note("Tap a subscription to enable or disable it. Long-press to remove it.")
     }
 
     private fun siteConfigScreen() {
@@ -1072,10 +1099,13 @@ class ScreenActivity : Activity() {
 
     private fun buildCustomization(): View {
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; fitsSystemWindows = true; setBackgroundColor(-1) }
+        val headWrap = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         val head = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
-        head.addView(icon(R.drawable.i_back) { finish() }, dp(52), dp(56))
-        head.addView(label("Customization", 20f), -2, dp(56))
-        root.addView(head)
+        head.addView(icon(R.drawable.i_back) { finish() }, dp(44), dp(48))
+        head.addView(label("Customization", 18f).apply { setPadding(0, 0, 0, 0) }, -2, dp(48))
+        headWrap.addView(head, -1, dp(48))
+        headWrap.addView(View(this).apply { setBackgroundColor(0xFFEEEEEE.toInt()) }, -1, dp(1))
+        root.addView(headWrap)
         val preview = WebView(this).apply {
             setBackgroundColor(-1)
             settings.javaScriptEnabled = false
@@ -1089,14 +1119,14 @@ class ScreenActivity : Activity() {
         }
         customPreview = preview
         val card = FrameLayout(this).apply {
-            background = round(-1, 24)
+            background = round(-1, 20)
             setPadding(dp(2), dp(2), dp(2), dp(2))
             addView(preview, FrameLayout.LayoutParams(-1, -1))
         }
-        root.addView(card, LinearLayout.LayoutParams(-1, 0, 1f).apply { setMargins(dp(12), dp(8), dp(12), dp(8)) })
-        val panel = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(0, dp(6), 0, 0) }
+        root.addView(card, LinearLayout.LayoutParams(-1, 0, 1f).apply { setMargins(dp(10), dp(6), dp(10), dp(6)) })
+        val panel = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(0, dp(3), 0, 0) }
         customPanel = panel
-        root.addView(panel, -1, dp(260))
+        root.addView(panel, -1, dp(224))
         refreshCustomPreview()
         showCustomTab("Logo")
         return root
@@ -1222,30 +1252,30 @@ class ScreenActivity : Activity() {
             }
         }
         val scroll = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(optionsRow) }
-        panel.addView(scroll, -1, dp(170))
+        panel.addView(scroll, -1, dp(142))
         val tabRow = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
         listOf("Logo", "Search bar", "Background", "Favorites", "Advanced").forEach { t ->
-            tabRow.addView(label(t, 14f).apply {
+            tabRow.addView(label(t, 13f).apply {
                 gravity = Gravity.CENTER
                 setTextColor(if (t == tab) ACCENT else 0xFF555555.toInt())
                 setOnClickListener { showCustomTab(t) }
-            }, LinearLayout.LayoutParams(0, dp(48), 1f))
+            }, LinearLayout.LayoutParams(0, dp(40), 1f))
         }
-        panel.addView(tabRow, -1, dp(48))
+        panel.addView(tabRow, -1, dp(40))
     }
 
     private fun optionCard(title: String, value: String, click: () -> Unit): View {
         val v = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL
-            setPadding(dp(10), dp(8), dp(10), dp(8))
-            minimumWidth = dp(88)
+            setPadding(dp(8), dp(6), dp(8), dp(6))
+            minimumWidth = dp(76)
             setOnClickListener { click() }
         }
-        v.addView(label(title, 12f).apply { gravity = Gravity.CENTER; setTextColor(0xFF444444.toInt()); setPadding(0, 0, 0, 0) }, -2, -2)
-        v.addView(label(value, 12f).apply {
-            gravity = Gravity.CENTER; setTextColor(0xFF222222.toInt()); setPadding(0, dp(4), 0, 0)
+        v.addView(label(title, 11f).apply { gravity = Gravity.CENTER; setTextColor(0xFF444444.toInt()); setPadding(0, 0, 0, 0) }, -2, -2)
+        v.addView(label(value, 11f).apply {
+            gravity = Gravity.CENTER; setTextColor(0xFF222222.toInt()); setPadding(0, dp(3), 0, 0)
             maxLines = 1; ellipsize = TextUtils.TruncateAt.END
-        }, ViewGroup.LayoutParams(dp(92), -2))
+        }, ViewGroup.LayoutParams(dp(80), -2))
         return v
     }
 
