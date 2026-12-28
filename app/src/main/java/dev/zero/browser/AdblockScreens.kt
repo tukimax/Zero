@@ -41,8 +41,9 @@ internal fun ScreenActivity.adblockScreen() {
 
 internal fun ScreenActivity.customFiltersScreen() {
     note("One filter per line. Supports Adblock Plus / uBlock Origin compatible network rules, cosmetic filters (domain##selector), exceptions (@@) and common scriptlets. Rules marked with \"Mark as ad\" are saved here.")
+    val activity = this
     val input = EditText(this).apply {
-        setText(AdBlock.customFilters(this@ScreenActivity))
+        setText(AdBlock.customFilters(activity))
         gravity = Gravity.TOP or Gravity.START
         typeface = Typeface.MONOSPACE
         textSize = 12.5f

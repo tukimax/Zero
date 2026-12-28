@@ -108,7 +108,7 @@ internal fun MainActivity.applyOrientation() {
 }
 
 internal fun MainActivity.updateChrome(url: String? = null) {
-    if (!::web.isInitialized) return
+    if (!isWebInitialized()) return
     val st = state(web)
     count.text = tabs.size.toString()
     if (!st.page) {

@@ -161,6 +161,8 @@ class MainActivity : Activity() {
 
     internal fun state(w: WebView): TabState = tabStates.getOrPut(w) { TabState() }
 
+    internal fun isWebInitialized(): Boolean = ::web.isInitialized
+
     internal fun toast(t: String) = Toast.makeText(this, t, Toast.LENGTH_SHORT).show()
 
     override fun onResume() {
@@ -217,7 +219,6 @@ class MainActivity : Activity() {
 
     // ------------------------------------------------------------------ Misc actions
 
-        startActivityForResult(Intent(this, LibraryActivity::class.java).putExtra("tab", tab), 3)
 
     // ------------------------------------------------------------------ Menus
 

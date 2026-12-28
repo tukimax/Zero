@@ -46,6 +46,7 @@ import java.util.Locale
 import java.util.UUID
 
 internal fun MainActivity.createWeb(incognito: Boolean = false): WebView {
+    val activity = this
     val w = ZeroWebView(this)
     val st = TabState(incognito)
     tabStates[w] = st
@@ -69,7 +70,7 @@ internal fun MainActivity.createWeb(incognito: Boolean = false): WebView {
         displayZoomControls = false
         setSupportZoom(true)
         if (Build.VERSION.SDK_INT >= 26) safeBrowsingEnabled = true
-        mixedContentMode = if (SiteConfig.allowSsl(this@MainActivity)) WebSettings.MIXED_CONTENT_ALWAYS_ALLOW else WebSettings.MIXED_CONTENT_NEVER_ALLOW
+        mixedContentMode = if (SiteConfig.allowSsl(activity)) WebSettings.MIXED_CONTENT_ALWAYS_ALLOW else WebSettings.MIXED_CONTENT_NEVER_ALLOW
     }
     if (incognito && !st.profileSupported) {
         w.settings.domStorageEnabled = false
@@ -97,7 +98,7 @@ internal fun MainActivity.createWeb(incognito: Boolean = false): WebView {
             val type = AdBlock.classifyType(url, headers, request.isForMainFrame)
             var blocked = false
             try {
-                if (prefs.prefBool("adblock", true) && pageHost.isNotEmpty() && SiteConfig.effective(this@MainActivity, pageHost).adblock) {
+                if (prefs.prefBool("adblock", true) && pageHost.isNotEmpty() && SiteConfig.effective(activity, pageHost).adblock) {
                     blocked = AdBlock.isBlocked(url, reqHost, pageUrl, pageHost, type)
                 }
             } catch (err: Exception) { ZLog.w("MainActivity", "Error in shouldInterceptRequest", err) }
@@ -193,7 +194,7 @@ internal fun MainActivity.createWeb(incognito: Boolean = false): WebView {
                     applySiteSettings(view, host)
                     updateChrome(uri.toString())
                 } else if (host != previousHost) {
-                    val sc = SiteConfig.effective(this@MainActivity, previousHost.ifEmpty { host })
+                    val sc = SiteConfig.effective(activity, previousHost.ifEmpty { host })
                     if (!sc.redirect && !request.hasGesture() && previousHost.isNotEmpty()) return true
                     stt.lastHost = host
                     stt.savedLoading = false
@@ -217,7 +218,7 @@ internal fun MainActivity.createWeb(incognito: Boolean = false): WebView {
                 if (view === web) updateChrome()
             } else {
                 handler.cancel()
-                AlertDialog.Builder(this@MainActivity)
+                AlertDialog.Builder(activity)
                     .setTitle("Certificate error")
                     .setMessage("This connection is not secure. The site's certificate is not trusted.")
                     .setPositiveButton("Back to safety", null)
@@ -246,13 +247,13 @@ internal fun MainActivity.createWeb(incognito: Boolean = false): WebView {
 
         override fun onCreateWindow(view: WebView, isDialog: Boolean, isUserGesture: Boolean, resultMsg: Message): Boolean {
             val host = state(view).lastHost
-            if (!SiteConfig.effective(this@MainActivity, host).popups) {
+            if (!SiteConfig.effective(activity, host).popups) {
                 toast("Pop-up blocked")
                 return false
             }
             try {
                 val transport = resultMsg.obj as WebView.WebViewTransport
-                val temp = WebView(this@MainActivity)
+                val temp = WebView(activity)
                 temp.webViewClient = object : WebViewClient() {
                     override fun shouldOverrideUrlLoading(t: WebView, req: WebResourceRequest): Boolean {
                         val u = req.url.toString()
@@ -289,7 +290,7 @@ internal fun MainActivity.createWeb(incognito: Boolean = false): WebView {
             try {
                 val origin = request.origin?.toString() ?: ""
                 val host = try { Uri.parse(origin).host ?: state(web).lastHost } catch (_: Exception) { state(web).lastHost }
-                val sc = SiteConfig.effective(this@MainActivity, host)
+                val sc = SiteConfig.effective(activity, host)
                 val wantsVideo = request.resources.contains(PermissionRequest.RESOURCE_VIDEO_CAPTURE)
                 val wantsAudio = request.resources.contains(PermissionRequest.RESOURCE_AUDIO_CAPTURE)
                 var allow = true
@@ -299,7 +300,7 @@ internal fun MainActivity.createWeb(incognito: Boolean = false): WebView {
                 if (!allow) { request.deny(); return }
                 if (!ask) { request.grant(request.resources); return }
                 val perms = (if (wantsVideo) "camera" else "") + (if (wantsVideo && wantsAudio) " and " else "") + (if (wantsAudio) "microphone" else "")
-                AlertDialog.Builder(this@MainActivity).setTitle("Permission request")
+                AlertDialog.Builder(activity).setTitle("Permission request")
                     .setMessage("Allow $host to use your $perms?")
                     .setPositiveButton("Allow") { _, _ -> try { request.grant(request.resources) } catch (err: Exception) { ZLog.w("MainActivity", "Error in onPermissionRequest", err) } }
                     .setNegativeButton("Block") { _, _ -> try { request.deny() } catch (err: Exception) { ZLog.w("MainActivity", "Error in onPermissionRequest", err) } }
@@ -313,10 +314,10 @@ internal fun MainActivity.createWeb(incognito: Boolean = false): WebView {
         override fun onGeolocationPermissionsShowPrompt(origin: String?, callback: GeolocationPermissions.Callback?) {
             if (origin == null || callback == null) return
             val host = try { Uri.parse(origin).host ?: "" } catch (_: Exception) { "" }
-            val setting = SiteConfig.effective(this@MainActivity, host).location
+            val setting = SiteConfig.effective(activity, host).location
             when (setting) {
                 "Allow" -> callback.invoke(origin, true, false)
-                "Ask first" -> AlertDialog.Builder(this@MainActivity).setTitle("Location request")
+                "Ask first" -> AlertDialog.Builder(activity).setTitle("Location request")
                     .setMessage("Allow $host to access your location?")
                     .setPositiveButton("Allow") { _, _ -> callback.invoke(origin, true, false) }
                     .setNegativeButton("Block") { _, _ -> callback.invoke(origin, false, false) }
@@ -328,14 +329,14 @@ internal fun MainActivity.createWeb(incognito: Boolean = false): WebView {
 
         override fun onJsAlert(view: WebView, url: String?, message: String?, result: JsResult?): Boolean {
             if (message == null || result == null) return false
-            AlertDialog.Builder(this@MainActivity).setMessage(message).setPositiveButton("OK") { _, _ -> result.confirm() }
+            AlertDialog.Builder(activity).setMessage(message).setPositiveButton("OK") { _, _ -> result.confirm() }
                 .setOnCancelListener { result.cancel() }.show()
             return true
         }
 
         override fun onJsConfirm(view: WebView, url: String?, message: String?, result: JsResult?): Boolean {
             if (message == null || result == null) return false
-            AlertDialog.Builder(this@MainActivity).setMessage(message)
+            AlertDialog.Builder(activity).setMessage(message)
                 .setPositiveButton("OK") { _, _ -> result.confirm() }
                 .setNegativeButton("Cancel") { _, _ -> result.cancel() }
                 .setOnCancelListener { result.cancel() }.show()
@@ -344,8 +345,8 @@ internal fun MainActivity.createWeb(incognito: Boolean = false): WebView {
 
         override fun onJsPrompt(view: WebView, url: String?, message: String?, defaultValue: String?, result: JsPromptResult?): Boolean {
             if (result == null) return false
-            val input = EditText(this@MainActivity).apply { setText(defaultValue ?: "") }
-            AlertDialog.Builder(this@MainActivity).setMessage(message ?: "").setView(input)
+            val input = EditText(activity).apply { setText(defaultValue ?: "") }
+            AlertDialog.Builder(activity).setMessage(message ?: "").setView(input)
                 .setPositiveButton("OK") { _, _ -> result.confirm(input.text.toString()) }
                 .setNegativeButton("Cancel") { _, _ -> result.cancel() }
                 .setOnCancelListener { result.cancel() }.show()

@@ -186,7 +186,7 @@ internal fun ScreenActivity.snifferScreen() {
     }
     items.forEach { s ->
         addRow(s.url.substringAfterLast('/').ifEmpty { s.url }.take(80), "Tap to open • ${s.mime.ifEmpty { "media" }}\n${s.url}") {
-            setResult(RESULT_OK, Intent().putExtra("open_url", s.url).putExtra("new_tab", true))
+            setResult(Activity.RESULT_OK, Intent().putExtra("open_url", s.url).putExtra("new_tab", true))
             finish()
         }
     }
@@ -205,7 +205,7 @@ internal fun ScreenActivity.networkLogScreen() {
     items.forEach { e ->
         val tag = if (e.blocked) "BLOCKED" else e.type.uppercase()
         addRow(e.url, "${df.format(Date(e.time))} • ${e.method} • $tag") {
-            (getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager)
+            (getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager)
                 .setPrimaryClip(android.content.ClipData.newPlainText("url", e.url))
             Toast.makeText(this, "URL copied", Toast.LENGTH_SHORT).show()
         }

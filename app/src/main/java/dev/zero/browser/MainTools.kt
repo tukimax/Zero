@@ -70,7 +70,7 @@ internal fun MainActivity.download(url: String, agent: String, disposition: Stri
         .setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, name)
     try { cookieManagerFor(web).getCookie(url)?.let { req.addRequestHeader("Cookie", it) } } catch (err: Exception) { ZLog.w("MainActivity", "Error in download", err) }
     referer?.takeIf { it.isNotEmpty() }?.let { req.addRequestHeader("Referer", it) }
-    (getSystemService(DOWNLOAD_SERVICE) as DownloadManager).enqueue(req)
+    (getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager).enqueue(req)
     toast("Downloading $name")
 }
 
@@ -149,7 +149,7 @@ internal fun MainActivity.findInPage() {
         dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener { if (query.isNotEmpty()) web.findNext(false) }
         dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setOnClickListener { dialog.dismiss() }
         input.requestFocus()
-        val imm = getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager
+        val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
         imm.showSoftInput(input, InputMethodManager.SHOW_IMPLICIT)
     }
     dialog.show()
@@ -185,7 +185,7 @@ internal fun MainActivity.toggleFullscreen() {
 internal fun MainActivity.printPage() {
     if (!state(web).page) return
     try {
-        val pm = getSystemService(PRINT_SERVICE) as PrintManager
+        val pm = getSystemService(Context.PRINT_SERVICE) as PrintManager
         pm.print("Zero", web.createPrintDocumentAdapter("Zero"), PrintAttributes.Builder().build())
     } catch (_: Exception) { toast("Unable to print this page") }
 }
@@ -406,5 +406,4 @@ internal fun MainActivity.screen(title: String) {
         .putExtra("title", title).putExtra("host", currentHost()), 4)
 }
 
-internal fun MainActivity.library(tab: String) =
-
+internal fun MainActivity.library(tab: String) = startActivityForResult(Intent(this, LibraryActivity::class.java).putExtra("tab", tab), 3)

@@ -66,7 +66,7 @@ internal fun MainActivity.shareText(text: String) {
 }
 
 internal fun MainActivity.copyText(text: String, msg: String = "Copied") {
-    (getSystemService(CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("text", text))
+    (getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("text", text))
     toast(msg)
 }
 
@@ -137,6 +137,7 @@ internal fun MainActivity.contextMenu(link: String?, image: String?) {
 
 internal fun MainActivity.pageInfo() {
     if (!state(web).page) return
+    val activity = this
     val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(0, dp(12), 0, dp(12)) }
     val title = try { web.title } catch (_: Exception) { null } ?: ""
     val url = try { web.url } catch (_: Exception) { null } ?: ""
@@ -150,11 +151,11 @@ internal fun MainActivity.pageInfo() {
     link("View certificate") {
         val text = web.certificate?.let { "Issued to: ${it.issuedTo.cName}\nIssued by: ${it.issuedBy.cName}\nValid until: ${it.validNotAfterDate}" }
             ?: "No certificate information"
-        AlertDialog.Builder(this@MainActivity).setTitle("Certificate").setMessage(text).show()
+        AlertDialog.Builder(activity).setTitle("Certificate").setMessage(text).show()
     }
     link("View cookies") {
         val text = try { cookieManagerFor(web).getCookie(url) ?: "No cookies" } catch (_: Exception) { "No cookies" }
-        AlertDialog.Builder(this@MainActivity).setTitle("Cookies").setMessage(text).show()
+        AlertDialog.Builder(activity).setTitle("Cookies").setMessage(text).show()
     }
     link("Site settings") {
         val h = currentHost()
