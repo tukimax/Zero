@@ -5,7 +5,7 @@ android {
     defaultConfig {
         applicationId = "dev.zero.browser"
         minSdk = 24; targetSdk = 35
-        versionCode = 9; versionName = "0.4.2"
+        versionCode = 12; versionName = "0.4.5"
     }
     buildTypes {
         release {
@@ -23,4 +23,5 @@ dependencies {
     implementation("androidx.core:core:1.13.1")
     implementation("androidx.webkit:webkit:1.12.1")
     implementation("com.google.zxing:core:3.5.3")
+    testImplementation("junit:junit:4.13.2")
 }

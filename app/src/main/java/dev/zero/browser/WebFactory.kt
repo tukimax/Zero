@@ -93,7 +93,7 @@ internal fun MainActivity.createWeb(incognito: Boolean = false): WebView {
             val headers: Map<String, String> = try { request.requestHeaders ?: emptyMap() } catch (_: Exception) { emptyMap() }
             val referer = headers.entries.firstOrNull { it.key.equals("Referer", true) }?.value ?: ""
             val stt = state(view)
-            val pageUrl = if (request.isForMainFrame) url else referer.ifEmpty { try { view.url ?: "" } catch (_: Exception) { "" } }
+            val pageUrl = if (request.isForMainFrame) url else referer.ifEmpty { stt.pageUrl }
             val pageHost = if (request.isForMainFrame) reqHost else (try { if (pageUrl.isNotEmpty()) Uri.parse(pageUrl).host ?: "" else "" } catch (_: Exception) { "" }).ifEmpty { stt.lastHost }
             val type = AdBlock.classifyType(url, headers, request.isForMainFrame)
             var blocked = false
@@ -125,7 +125,9 @@ internal fun MainActivity.createWeb(incognito: Boolean = false): WebView {
         override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
             val stt = state(view)
             stt.injectedEarly = false
+            stt.pageUrl = url
             stt.passToken = UUID.randomUUID().toString()
+            stt.fillPrompted = false
             stt.pickerActive = false
             stt.pickerToken = null
             if (url == HOME_URL) {
@@ -173,6 +175,7 @@ internal fun MainActivity.createWeb(incognito: Boolean = false): WebView {
         }
 
         override fun doUpdateVisitedHistory(view: WebView, url: String?, isReload: Boolean) {
+            if (url != null) state(view).pageUrl = url
             if (view === web) updateChrome(url)
         }
 

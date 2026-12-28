@@ -185,7 +185,7 @@ internal fun MainActivity.normalize(t: String): String {
 internal fun MainActivity.openSaved(w: WebView, id: Long) {
     val e = db.getSaved(id)
     if (e == null) { toast("Saved page not found"); return }
-    val file = File(File(filesDir, "saved"), e.extra)
+    val file = File(File(filesDir, "saved"), File(e.extra).name)
     if (!file.exists()) { toast("Saved page file is missing"); return }
     val html = try { file.readText() } catch (_: Exception) { toast("Unable to open saved page"); return }
     val st = state(w)

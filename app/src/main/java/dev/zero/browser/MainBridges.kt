@@ -85,18 +85,24 @@ internal fun MainActivity.maybeOfferPasswordFill(w: WebView) {
     if (w !== web || !prefs.prefBool("save_passwords", true) || state(w).incognito || SiteConfig.allowSsl(this)) return
     val host = currentHostOf(w)
     if (host.isEmpty() || PasswordVault.isNeverSave(this, host)) return
-    if (prefs.getBoolean("pass_fill_prompted_$host", false)) return
+    if (state(w).fillPrompted) return
     val creds = PasswordVault.forHost(this, host)
     if (creds.isEmpty()) return
     if (w.url?.startsWith("https://") != true) return
     w.evaluateJavascript("(function(){try{return document.querySelectorAll('input[type=password]').length>0}catch(e){return false}})()") { res ->
         if (res == "true" && w === web && state(w).page) {
-            prefs.edit().putBoolean("pass_fill_prompted_$host", true).apply()
+            if (state(w).fillPrompted) return@evaluateJavascript
+            state(w).fillPrompted = true
             val cred = creds.first()
             AlertDialog.Builder(this).setTitle("Fill password?")
                 .setMessage("Use saved login for ${cred.site} (${cred.username})?")
                 .setPositiveButton("Fill") { _, _ ->
-                    val js = "(function(){try{var p=document.querySelector('input[type=password]');var u=document.querySelector('input[type=email],input[type=text],input[name*=user i],input[autocomplete=username]');if(u)u.value=${JSONObject.quote(cred.username)};if(p)p.value=${JSONObject.quote(cred.password)};if(u)u.dispatchEvent(new Event('input',{bubbles:true}));if(p)p.dispatchEvent(new Event('input',{bubbles:true}));}catch(e){}})()"
+                    // The tab may have navigated while the dialog was open: check again.
+                    if (w !== web || currentHostOf(w) != host || w.url?.startsWith("https://") != true) {
+                        toast("Page changed, password not filled")
+                        return@setPositiveButton
+                    }
+                    val js = "(function(){try{if(location.protocol!=='https:'||location.hostname.toLowerCase()!==${JSONObject.quote(host.lowercase(Locale.ROOT))})return;var p=document.querySelector('input[type=password]');var u=p&&(p.form||document).querySelector('input[type=email],input[type=text],input[name*=user i],input[autocomplete=username]');if(u)u.value=${JSONObject.quote(cred.username)};if(p)p.value=${JSONObject.quote(cred.password)};if(u)u.dispatchEvent(new Event('input',{bubbles:true}));if(p)p.dispatchEvent(new Event('input',{bubbles:true}));}catch(e){}})()"
                     w.evaluateJavascript(js, null)
                 }.setNegativeButton("Not now", null).show()
         }

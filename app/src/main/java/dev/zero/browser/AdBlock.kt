@@ -75,7 +75,7 @@ object AdBlock {
                         if (n > 0) { s.rules = n; changed = true }
                     }
                 }
-                if (changed) { saveSubscriptions(app, subs); engine = buildEngine(app, includeCachedSubs = true); lastUpdate = now }
+                if (changed) { saveDownloadInfo(app, subs); engine = buildEngine(app, includeCachedSubs = true); lastUpdate = now }
             } catch (err: Exception) { ZLog.w("AdBlock", "Error in init", err) }
         }.start()
     }
@@ -134,25 +134,27 @@ object AdBlock {
         c.zeroPrefs.edit().putString(KEY_SUBS, arr.toString()).apply()
     }
 
+    /** Re-reads the list before saving, so toggles or removals made during a download survive. */
+    private fun saveDownloadInfo(c: Context, done: List<AdSubscription>) = synchronized(this) {
+        val latest = subscriptions(c)
+        for (d in done) latest.firstOrNull { it.url == d.url }?.let { it.updated = d.updated; it.rules = d.rules }
+        saveSubscriptions(c, latest)
+    }
+
     private fun fetchAndRebuild(c: Context, url: String, done: (() -> Unit)? = null) {
         val app = c.applicationContext
         Thread {
             try {
                 val text = download(url)
                 cacheFile(app, url).writeText(text, Charsets.UTF_8)
-                val list = subscriptions(app)
-                list.firstOrNull { it.url == url }?.let {
-                    it.updated = System.currentTimeMillis()
-                    it.rules = ruleCount(text)
-                }
-                saveSubscriptions(app, list)
+                saveDownloadInfo(app, listOf(AdSubscription("", url, true, System.currentTimeMillis(), ruleCount(text))))
                 engine = buildEngine(app, includeCachedSubs = true)
             } catch (err: Exception) { ZLog.w("AdBlock", "Error in fetchAndRebuild", err) }
             Handler(Looper.getMainLooper()).post { done?.invoke() }
         }.start()
     }
 
-    fun addSubscription(c: Context, name: String, url: String, done: (() -> Unit)? = null) {
+    @Synchronized fun addSubscription(c: Context, name: String, url: String, done: (() -> Unit)? = null) {
         val list = subscriptions(c)
         if (list.none { it.url == url }) {
             list.add(AdSubscription(name.ifBlank { url }, url, true))
@@ -163,7 +165,7 @@ object AdBlock {
         }
     }
 
-    fun removeSubscription(c: Context, url: String) {
+    @Synchronized fun removeSubscription(c: Context, url: String) {
         val list = subscriptions(c)
         list.removeAll { it.url == url }
         saveSubscriptions(c, list)
@@ -171,7 +173,7 @@ object AdBlock {
         rebuildAsync(c) { }
     }
 
-    fun setSubscriptionEnabled(c: Context, url: String, enabled: Boolean, done: (() -> Unit)? = null) {
+    @Synchronized fun setSubscriptionEnabled(c: Context, url: String, enabled: Boolean, done: (() -> Unit)? = null) {
         val list = subscriptions(c)
         list.firstOrNull { it.url == url }?.enabled = enabled
         saveSubscriptions(c, list)
@@ -227,7 +229,7 @@ object AdBlock {
                     ok++
                 } catch (_: Exception) { failed++ }
             }
-            saveSubscriptions(app, subs)
+            saveDownloadInfo(app, subs)
             try { engine = buildEngine(app, includeCachedSubs = true); lastUpdate = now } catch (err: Exception) { ZLog.w("AdBlock", "Error in updateAll", err) }
             Handler(Looper.getMainLooper()).post { callback(ok, failed) }
         }.start()
@@ -261,21 +263,24 @@ object AdBlock {
     private fun buildEngine(c: Context, includeCachedSubs: Boolean): NetworkEngine {
         val b = EngineBuilder()
         val p = c.zeroPrefs
+        val sources = ArrayList<() -> String>()
         if (p.getBoolean("adblock", true) && p.getBoolean("adblock_builtin", true)) {
-            try {
-                val t = c.assets.open("builtin-filters.txt").bufferedReader().use { it.readText() }
-                b.parse(t)
-            } catch (err: Exception) { ZLog.w("AdBlock", "Error in buildEngine", err) }
+            sources.add { c.assets.open("builtin-filters.txt").bufferedReader().use { it.readText() } }
         }
         val custom = customFilters(c)
-        if (custom.isNotBlank()) b.parse(custom)
+        if (custom.isNotBlank()) sources.add { custom }
         if (includeCachedSubs) {
             for (s in subscriptions(c)) {
                 if (!s.enabled) continue
                 val f = cacheFile(c, s.url)
-                if (f.exists()) try { b.parse(f.readText(Charsets.UTF_8)) } catch (err: Exception) { ZLog.w("AdBlock", "Error in buildEngine", err) }
+                if (f.exists()) sources.add { f.readText(Charsets.UTF_8) }
             }
         }
+        fun each(action: (String) -> Unit) = sources.forEach { source ->
+            try { action(source()) } catch (err: Exception) { ZLog.w("AdBlock", "Error in buildEngine", err) }
+        }
+        each { b.scanBadFilters(it) }
+        each { b.parse(it) }
         val e = b.build()
         p.edit().putString(KEY_STATS, "${e.networkCount} network, ${e.cosmeticCount} cosmetic, ${e.scriptletCount} scriptlet rules").apply()
         return e
@@ -301,7 +306,7 @@ object AdBlock {
             "font" -> return ReqType.FONT
             "video", "audio", "track" -> return ReqType.MEDIA
             "iframe", "frame", "fencedframe" -> return ReqType.SUBDOCUMENT
-            "empty" -> return ReqType.PING
+            "empty" -> return ReqType.XHR
             "document" -> return ReqType.SUBDOCUMENT
         }
         if (dest == "xmlhttprequest") return ReqType.XHR
@@ -329,5 +334,5 @@ object AdBlock {
 
     /** Blocker page returned for blocked main-frame navigations. */
     fun blockedPageHtml(url: String): String =
-        "<!DOCTYPE html><html><head><meta name='viewport' content='width=device-width,initial-scale=1'><style>body{font-family:sans-serif;background:#fff;color:#222;display:flex;min-height:100vh;align-items:center;justify-content:center;margin:0;padding:24px;text-align:center}div{max-width:420px}h2{margin:0 0 12px}p{color:#666;font-size:14px;word-break:break-all}</style></head><body><div><h2>Page blocked</h2><p>This page was blocked by your ad blocker.</p><p>$url</p></div></body></html>"
+        "<!DOCTYPE html><html><head><meta name='viewport' content='width=device-width,initial-scale=1'><style>body{font-family:sans-serif;background:#fff;color:#222;display:flex;min-height:100vh;align-items:center;justify-content:center;margin:0;padding:24px;text-align:center}div{max-width:420px}h2{margin:0 0 12px}p{color:#666;font-size:14px;word-break:break-all}</style></head><body><div><h2>Page blocked</h2><p>This page was blocked by your ad blocker.</p><p>${url.replace("&", "&amp;").replace("<", "&lt;")}</p></div></body></html>"
 }

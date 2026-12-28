@@ -12,23 +12,24 @@ try{
  (document.documentElement||document.body).appendChild(host);
  var root=host.attachShadow?host.attachShadow({mode:'open'}):host;
  var style=document.createElement('style');
- style.textContent='.box{position:fixed;border:2px solid #ff1744;background:rgba(255,23,68,.12);pointer-events:none;z-index:1;box-sizing:border-box}'+
- '.bar{position:fixed;left:0;right:0;bottom:0;display:flex;align-items:center;gap:8px;padding:10px 12px;background:#1f1f1f;color:#fff;font:13px -apple-system,Roboto,sans-serif;pointer-events:auto;box-shadow:0 -4px 16px rgba(0,0,0,.25);z-index:2}'+
- '.sel{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-family:monospace;color:#ffd54f}'+
- '.cnt{color:#bbb;font-size:11px;white-space:nowrap}'+
- '.btn{border:0;border-radius:8px;padding:8px 10px;background:#3a3a3a;color:#fff;font:12px sans-serif;cursor:pointer}'+
- '.btn.save{background:#2F5BEA}.btn.cancel{background:#444}';
+ style.textContent='.box{position:fixed;border:4px solid #ff0000;pointer-events:none;z-index:1;box-sizing:border-box}'+
+ '.bar{position:fixed;left:0;right:0;bottom:0;background:rgba(255,255,255,.92);color:#222;font:14px Roboto,sans-serif;pointer-events:auto;z-index:2}'+
+ '.bar.top{bottom:auto;top:0}'+
+ '.sel{display:block;text-align:center;color:#777;font-size:12px;padding:8px 12px 0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}'+
+ '.row{display:flex}'+
+ '.btn{flex:1;height:48px;border:0;background:transparent;color:#222;font:14px Roboto,sans-serif;padding:0;cursor:pointer}';
  root.appendChild(style);
  var overlay=document.createElement('div'); root.appendChild(overlay);
  var bar=document.createElement('div'); bar.className='bar';
- bar.innerHTML='<span class="sel">body</span><span class="cnt"></span>'+
+ bar.innerHTML='<span class="sel"></span><div class="row">'+
+  '<button class="btn" data-act="move"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#222" stroke-width="2" style="pointer-events:none"><path d="M4 15l8-7 8 7"/></svg></button>'+
   '<button class="btn" data-act="expand">Expand</button>'+
   '<button class="btn" data-act="shrink">Shrink</button>'+
-  '<button class="btn save" data-act="save">Save</button>'+
-  '<button class="btn cancel" data-act="cancel">Cancel</button>';
+  '<button class="btn" data-act="save">Save</button>'+
+  '<button class="btn" data-act="cancel">Cancel</button></div>';
  root.appendChild(bar);
- var selEl=bar.querySelector('.sel'); var cntEl=bar.querySelector('.cnt');
- var current=null, selector='body', historyStack=[];
+ var selEl=bar.querySelector('.sel');
+ var current=null, selector='', historyStack=[];
  function cssEscape(s){if(window.CSS&&window.CSS.escape){return window.CSS.escape(String(s))}return String(s).replace(/[^a-zA-Z0-9_-]/g,function(c){return '\\'+c})}
  function isStable(c){return c&&c.length<60&&!/[0-9a-f]{6,}/i.test(c)&&!/^(active|hover|open|selected|show|visible|hidden|focus|focus-visible|expanded|collapsed)${'$'}/i.test(c)}
  function selectorFor(el){
@@ -41,8 +42,6 @@ try{
   if(classes.length){
    try{
     var cand='.'+cssEscape(classes[0]);
-    var withTag=tag+cand;
-    if(document.querySelectorAll(withTag).length>0)return withTag;
     if(document.querySelectorAll(cand).length>0)return cand;
    }catch(e){}
   }
@@ -76,8 +75,7 @@ try{
    d.style.left=r.left+'px'; d.style.top=r.top+'px'; d.style.width=r.width+'px'; d.style.height=r.height+'px';
    overlay.appendChild(d);
   }
-  selEl.textContent=selector||'body';
-  cntEl.textContent=matches.length+' matched';
+  selEl.textContent=selector?selector+'  ('+matches.length+')':'Tap an element';
  }
  function pick(el){
   if(!el||el===host||el.nodeType!==1)return;
@@ -125,12 +123,13 @@ try{
   var act=t&&t.getAttribute?t.getAttribute('data-act'):null;
   if(!act)return;
   e.preventDefault(); e.stopPropagation();
-  if(act==='expand'){expand()}
+  if(act==='move'){bar.classList.toggle('top')}
+  else if(act==='expand'){expand()}
   else if(act==='shrink'){shrink()}
   else if(act==='cancel'){cleanup();try{if(window.ZeroPicker)window.ZeroPicker.cancel(TOKEN)}catch(x){}}
-  else if(act==='save'){var s=selector;cleanup();try{if(window.ZeroPicker)window.ZeroPicker.save(s,TOKEN)}catch(x){}}
+  else if(act==='save'){var s=selector;if(!s||s==='body'||s==='html')return;cleanup();try{if(window.ZeroPicker)window.ZeroPicker.save(s,TOKEN)}catch(x){}}
  },true);
- current=document.body; selector='body'; layout();
+ layout();
 }catch(e){}
 })();
 """

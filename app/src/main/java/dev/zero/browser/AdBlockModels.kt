@@ -114,6 +114,12 @@ internal class NetworkRule(
 ) {
     @Volatile private var compiled: Regex? = null
 
+    /** "||host^" rules may block a whole page; other rules without a type only block resources. */
+    private val hostOnly = HOST_ONLY.matches(pattern)
+
+    /** Longest plain substring: a cheap check before running the regex. */
+    private val literal = pattern.split('*', '^', '|').maxByOrNull { it.length } ?: ""
+
     fun regex(): Regex {
         compiled?.let { return it }
         val p = if (options.matchCase) pattern else pattern.lowercase()
@@ -154,6 +160,7 @@ internal class NetworkRule(
     fun matches(url: String, host: String, pageHost: String, type: ReqType): Boolean {
         val o = options
         val bit = typeBit(type)
+        if (!exception && type == ReqType.DOCUMENT && (o.typeMask and T_DOC) == 0 && !hostOnly) return false
         if (o.typeMask != 0 && (o.typeMask and bit) == 0) return false
         if ((o.notTypeMask and bit) != 0) return false
         if (o.thirdParty != null) {
@@ -173,10 +180,12 @@ internal class NetworkRule(
         for (d in o.denyAllow) {
             if (DomainCond.domMatch(host, d)) return false
         }
+        if (literal.isNotEmpty() && !url.contains(literal, ignoreCase = !o.matchCase)) return false
         return regex().containsMatchIn(url)
     }
 
     companion object {
+        private val HOST_ONLY = Regex("^\\|\\|[A-Za-z0-9_.-]+\\^?$")
         private val cc2 = setOf(
             "co", "com", "net", "org", "gov", "ac", "edu", "mil", "sch", "or", "ne", "go", "web",
             "id", "uk", "au", "jp", "br", "in", "kr", "cn", "de", "fr", "ru", "it", "es", "nl", "pl",

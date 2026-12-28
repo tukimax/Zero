@@ -167,10 +167,8 @@ internal class NetworkEngine(
         }
         val css = if (clean.isEmpty()) "" else {
             val sb = StringBuilder(clean.size * 24)
-            for (chunk in clean.chunked(64)) {
-                sb.append(chunk.joinToString(","))
-                sb.append("{display:none!important}\n")
-            }
+            // One rule per selector: an invalid selector then only drops itself.
+            for (selector in clean) sb.append(selector).append("{display:none!important}\n")
             sb.toString()
         }
         val js = buildScriptletJs(scriptlets.values.toList())

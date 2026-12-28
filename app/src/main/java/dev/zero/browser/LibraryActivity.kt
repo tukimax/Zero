@@ -182,7 +182,7 @@ class LibraryActivity : Activity() {
     private fun deleteEntry(id: Long) {
         val found = db.list(type, "", limit = 100000).firstOrNull { it.id == id }
         if (type == "s" && found != null && found.extra.isNotEmpty()) {
-            try { File(File(filesDir, "saved"), found.extra).delete() } catch (err: Exception) { ZLog.w("LibraryActivity", "Error in deleteEntry", err) }
+            try { File(File(filesDir, "saved"), File(found.extra).name).delete() } catch (err: Exception) { ZLog.w("LibraryActivity", "Error in deleteEntry", err) }
         }
         db.delete(id)
     }

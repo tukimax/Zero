@@ -27,18 +27,24 @@ internal class EngineBuilder {
     private var networkCount = 0
     private var cosmeticCount = 0
     private var scriptletCount = 0
+    private val badKeys = HashSet<String>()
+    private val seen = HashSet<String>()
+
+    /** Run over every list first, so $badfilter in one list also cancels rules from another. */
+    fun scanBadFilters(text: String) {
+        for (raw in text.lineSequence()) {
+            val l = raw.trim()
+            val idx = l.lastIndexOf('$')
+            if (!l.startsWith("!") && idx > 0 && l.substring(idx + 1).contains("badfilter")) badKeys.add(badKey(l))
+        }
+    }
 
     fun parse(text: String) {
+        scanBadFilters(text)
         val lines = text.lineSequence().map { it.trim() }.filter { it.isNotEmpty() && !it.startsWith("!") && !it.startsWith("[") }.toList()
-        val badKeys = HashSet<String>()
-        for (l in lines) {
-            val idx = l.lastIndexOf("${'$'}")
-            if (idx > 0 && l.substring(idx + 1).contains("badfilter")) {
-                badKeys.add(badKey(l))
-            }
-        }
         for (line in lines) {
             if (line.startsWith("!#")) continue
+            if (!seen.add(line)) continue // same rule already loaded from this or another list
             if (line.contains("#@#+js(") || line.contains("##+js(")) { parseScriptlet(line); continue }
             if (line.contains("#@#")) { parseCosmetic(line, true); continue }
             if (line.contains("#?#") || line.contains("#\$#") || line.contains("#%#")) continue
@@ -48,7 +54,7 @@ internal class EngineBuilder {
     }
 
     private fun badKey(line: String): String {
-        return line.lowercase().replace("badfilter", "").replace(",,", ",").trimEnd(',')
+        return line.lowercase().replace("badfilter", "").replace(",,", ",").replace("\$,", "\$").trimEnd(',').removeSuffix("\$")
     }
 
     private fun parseCosmetic(line: String, exception: Boolean) {
@@ -175,6 +181,8 @@ internal class EngineBuilder {
                 var neg = false
                 if (name.startsWith("~")) { neg = true; name = name.substring(1) }
                 name = name.lowercase()
+                // redirect-rule only redirects what another rule already blocks.
+                if (name == "redirect-rule") return
                 when (name) {
                     "third-party", "3p" -> opts.thirdParty = !neg
                     "first-party", "1p" -> opts.thirdParty = neg
@@ -219,7 +227,7 @@ internal class EngineBuilder {
                     "websocket" -> applyType(opts, T_WS, neg)
                     "ping", "beacon" -> applyType(opts, T_PING, neg)
                     "other", "object", "object-subrequest", "inline-script", "inline-font", "webrtc", "csp_report" -> applyType(opts, T_OTHER, neg)
-                    "redirect", "redirect-rule", "empty", "mp4", "nooptext", "noopjs", "noopcss", "noopframe", "noophtml", "noopmp3", "noopmp4", "noopvmap", "noopvast", "noopfont", "noopimage", "noopmedia" -> { }
+                    "redirect", "empty", "mp4", "nooptext", "noopjs", "noopcss", "noopframe", "noophtml", "noopmp3", "noopmp4", "noopvmap", "noopvast", "noopfont", "noopimage", "noopmedia" -> { }
                     else -> {
                         if (!neg) opts.skip = true
                     }
@@ -273,6 +281,10 @@ internal class EngineBuilder {
         for (c in rest) {
             if (c.isLetterOrDigit() || c == '.' || c == '-' || c == '_') sb.append(c) else break
         }
+        // Index by host only if the pattern really ends the host there, not in the middle of a name.
+        val next = rest.getOrNull(sb.length)
+        if (next != null && next !in "^/:?|") return null
+        if (next == null && sb.endsWith(".")) return null
         var h = sb.toString().lowercase().trim('.')
         if (h.isEmpty() || '.' !in h) return null
         if (h.any { !(it.isLetterOrDigit() || it == '.' || it == '-' || it == '_') }) return null
@@ -280,17 +292,23 @@ internal class EngineBuilder {
         return h
     }
 
+    /**
+     * The index key must be a whole word in every matching URL, so a run of letters that touches
+     * an open end or a "*" of the pattern is not safe ("/adserv" also matches "/adserver").
+     */
     private fun longestToken(pattern: String): String? {
+        val p = pattern.lowercase()
+        fun word(c: Char) = c in 'a'..'z' || c in '0'..'9'
         var best: String? = null
-        var cur = StringBuilder()
-        for (c in pattern.lowercase()) {
-            if (c in 'a'..'z' || c in '0'..'9') {
-                cur.append(c)
-                if (best == null || cur.length > best!!.length) best = cur.toString()
-            } else cur.setLength(0)
+        var i = 0
+        while (i < p.length) {
+            if (!word(p[i])) { i++; continue }
+            val start = i
+            while (i < p.length && word(p[i])) i++
+            val bounded = start > 0 && p[start - 1] != '*' && i < p.length && p[i] != '*'
+            if (bounded && i - start >= 3 && i - start > (best?.length ?: 0)) best = p.substring(start, i)
         }
-        val b = best
-        return if (b != null && b.length >= 3) b else null
+        return best
     }
 
     fun build(): NetworkEngine = NetworkEngine(
