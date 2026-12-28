@@ -199,11 +199,14 @@ internal fun MainActivity.showMenu() {
     actions["Bookmarks"] = { library("b") }
     actions["History"] = { library("h") }
     actions["Downloads"] = { startActivity(Intent(this, DownloadsActivity::class.java)) }
-    actions["Incognito mode"] = { newTab(incognito = true); toast("Incognito tab opened") }
-    actions["Add bookmark"] = if (page) { {
-        val url = try { web.url } catch (_: Exception) { null }
-        if (url != null) { db.add("b", try { web.title } catch (_: Exception) { null } ?: url, url); toast("Bookmark saved") }
-    } } else null
+    actions["Incognito mode"] = {
+        if (state(web).incognito) {
+            val normal = tabs.lastOrNull { !state(it).incognito }
+            if (normal != null) { web = normal; render() } else newTab()
+            toast("Incognito off")
+        } else { newTab(incognito = true); toast("Incognito on") }
+    }
+    actions["Add bookmark"] = if (page) { { addBookmarkDialog() } } else null
     actions["Desktop site"] = if (page) { { toggleDesktop() } } else null
     actions["Resource sniffer"] = { screen("Resource sniffer") }
     actions["Reload"] = { if (page) web.reload() else loadHome(web) }
@@ -230,7 +233,16 @@ internal fun MainActivity.showMenu() {
     actions["Reader mode"] = if (page) { { toggleReader() } } else null
     actions["Print"] = if (page) { { printPage() } } else null
 
-    val items = orderedMenu().map { (name, icon) -> Triple(name, icon, actions[name]) }
+    val desktopOn = page && SiteConfig.effective(this, currentHost()).desktop
+    val incognitoOn = state(web).incognito
+    val items = orderedMenu().map { (name, icon) ->
+        val shown = when {
+            name == "Desktop site" && desktopOn -> R.drawable.i_phone
+            name == "Incognito mode" && incognitoOn -> R.drawable.i_ghost_on
+            else -> icon
+        }
+        Triple(name, shown, actions[name])
+    }
     val width = resources.displayMetrics.widthPixels
     val pages = LinearLayout(this)
     items.chunked(10).forEach { chunk ->
@@ -285,3 +297,38 @@ internal fun MainActivity.showMenu() {
     dialog = sheet(content)
 }
 
+
+internal fun MainActivity.addBookmarkDialog() {
+    val pageUrl = try { web.url } catch (_: Exception) { null } ?: return
+    val pageTitle = try { web.title } catch (_: Exception) { null } ?: pageUrl
+    val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16), dp(4), dp(16), 0) }
+    val title = android.widget.EditText(this).apply { hint = "Title"; textSize = 14f; setSingleLine(); setText(pageTitle) }
+    val url = android.widget.EditText(this).apply { hint = "URL"; textSize = 14f; setSingleLine(); setText(pageUrl) }
+    var folder = ""
+    val folderView = label("Root folder", 14f).apply { setPadding(dp(4), 0, 0, 0) }
+    folderView.setOnClickListener {
+        val saved = (prefs.getString("folders", "") ?: "").lines().map { it.trim() }
+        val names = (listOf("Root folder") + (db.folders() + saved).filter { it.isNotEmpty() }.distinct()).toTypedArray()
+        AlertDialog.Builder(this).setTitle("Folder").setItems(names) { _, i ->
+            folder = if (i == 0) "" else names[i]
+            folderView.text = names[i]
+        }.show()
+    }
+    val homepage = android.widget.CheckBox(this).apply { text = "Add to homepage"; textSize = 13f }
+    box.addView(title); box.addView(url)
+    box.addView(folderView, -1, dp(48))
+    box.addView(homepage)
+    val dialog = AlertDialog.Builder(this).setTitle("Add bookmark").setView(box)
+        .setPositiveButton("OK") { _, _ ->
+            val u = url.text.toString().trim()
+            if (u.isNotEmpty()) {
+                val id = db.add("b", title.text.toString().ifBlank { u }, u, folder)
+                if (homepage.isChecked) db.favorite(id)
+                toast("Bookmark saved")
+            }
+        }
+        .setNegativeButton("Cancel", null)
+        .create()
+    dialog.window?.setBackgroundDrawable(round(-1, 24))
+    dialog.show()
+}
