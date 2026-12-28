@@ -107,7 +107,7 @@ object Downloads {
         try {
             if (foreground && Build.VERSION.SDK_INT >= 26) c.startForegroundService(i) else c.startService(i)
         } catch (_: Exception) {
-            try { c.startService(i) } catch (_: Exception) { }
+            try { c.startService(i) } catch (err: Exception) { ZLog.w("Downloads", "Error in sendAction", err) }
         }
     }
 
@@ -125,7 +125,7 @@ object Downloads {
 
     fun delete(c: Context, id: Long, file: File?) {
         sendAction(c, ACTION_CANCEL, id)
-        try { file?.delete() } catch (_: Exception) { }
+        try { file?.delete() } catch (err: Exception) { ZLog.w("Downloads", "Error in delete", err) }
         val db = Db(c)
         try { db.deleteDownload(id) } finally { db.close() }
         c.zeroPrefs.edit().remove(headersKey(id)).apply()
@@ -182,7 +182,7 @@ class DownloadService : Service() {
     private fun ensureForeground() {
         try {
             startForeground(NOTIF_ID, buildNotification())
-        } catch (_: Exception) { }
+        } catch (err: Exception) { ZLog.w("Downloads", "Error in ensureForeground", err) }
     }
 
     private fun buildNotification(): Notification {
@@ -211,7 +211,7 @@ class DownloadService : Service() {
             } else {
                 nm.notify(NOTIF_ID, buildNotification())
             }
-        } catch (_: Exception) { }
+        } catch (err: Exception) { ZLog.w("Downloads", "Error in refreshNotification", err) }
     }
 
     private fun startWorker(id: Long) {
@@ -395,7 +395,7 @@ class DownloadService : Service() {
             if (item != null) {
                 nm.notify(7200 + (id % 1000).toInt(), n)
             } else nm.notify(name.hashCode(), n)
-        } catch (_: Exception) { }
+        } catch (err: Exception) { ZLog.w("Downloads", "Error in notifyComplete", err) }
     }
 
     override fun onDestroy() {

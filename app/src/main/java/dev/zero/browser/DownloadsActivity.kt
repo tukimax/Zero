@@ -63,7 +63,7 @@ class DownloadsActivity : Activity() {
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
         if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
-            try { requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 33) } catch (_: Exception) { }
+            try { requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 33) } catch (err: Exception) { ZLog.w("DownloadsActivity", "Error in onCreate", err) }
         }
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; fitsSystemWindows = true; setBackgroundColor(-1) }
         val headWrap = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
@@ -126,7 +126,7 @@ class DownloadsActivity : Activity() {
 
     override fun onPause() {
         super.onPause()
-        try { unregisterReceiver(receiver) } catch (_: Exception) { }
+        try { unregisterReceiver(receiver) } catch (err: Exception) { ZLog.w("DownloadsActivity", "Error in onPause", err) }
     }
 
     private fun categoryOf(d: DownloadItem): String {
@@ -301,7 +301,7 @@ class DownloadsActivity : Activity() {
                         return info.loadIcon(pm)
                     }
                 }
-            } catch (_: Exception) { }
+            } catch (err: Exception) { ZLog.w("DownloadsActivity", "Error in iconFor", err) }
         }
         val res = when (cat) {
             "Images" -> R.drawable.i_image
@@ -325,7 +325,7 @@ class DownloadsActivity : Activity() {
                 Toast.makeText(this, "Allow installing unknown apps to install this APK", Toast.LENGTH_LONG).show()
                 try {
                     startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName")))
-                } catch (_: Exception) { }
+                } catch (err: Exception) { ZLog.w("DownloadsActivity", "Error in openWith", err) }
                 return
             }
         }
@@ -461,7 +461,7 @@ class DownloadsActivity : Activity() {
     }
 
     override fun onDestroy() {
-        try { db.close() } catch (_: Exception) { }
+        try { db.close() } catch (err: Exception) { ZLog.w("DownloadsActivity", "Error in onDestroy", err) }
         super.onDestroy()
     }
 }

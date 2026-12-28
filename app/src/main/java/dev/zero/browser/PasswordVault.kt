@@ -67,7 +67,7 @@ object PasswordVault {
                 val o = arr.getJSONObject(i)
                 out.add(Credential(o.optLong("id", System.nanoTime()), o.optString("site", ""), o.optString("username", ""), o.optString("password", ""), o.optString("note", "")))
             }
-        } catch (_: Exception) { }
+        } catch (err: Exception) { ZLog.w("PasswordVault", "Error in load", err) }
         return out
     }
 

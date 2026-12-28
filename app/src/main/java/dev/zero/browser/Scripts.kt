@@ -35,7 +35,7 @@ object Scripts {
                     o.optString("domains", "*"), code, o.optBoolean("enabled", true), url
                 ))
             }
-        } catch (_: Exception) { }
+        } catch (err: Exception) { ZLog.w("Scripts", "Error in load", err) }
         return out
     }
 

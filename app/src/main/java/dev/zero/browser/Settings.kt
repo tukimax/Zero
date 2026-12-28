@@ -156,7 +156,7 @@ object SiteConfig {
         try {
             val o = JSONObject(c.zeroPrefs.getString("custom_uas", "{}") ?: "{}")
             for (k in o.keys()) out[k] = o.optString(k)
-        } catch (_: Exception) { }
+        } catch (err: Exception) { ZLog.w("Settings", "Error in customUserAgents", err) }
         return out
     }
 

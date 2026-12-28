@@ -713,7 +713,7 @@ object AdBlock {
         // Built-in + custom filters are parsed synchronously so blocking works offline right away.
         try {
             engine = buildEngine(app, includeCachedSubs = false)
-        } catch (_: Exception) { }
+        } catch (err: Exception) { ZLog.w("AdBlock", "Error in init", err) }
         Thread {
             try {
                 engine = buildEngine(app, includeCachedSubs = true)
@@ -737,14 +737,14 @@ object AdBlock {
                             s.updated = now
                             s.rules = ruleCount(text)
                             changed = true
-                        } catch (_: Exception) { }
+                        } catch (err: Exception) { ZLog.w("AdBlock", "Error in init", err) }
                     } else if (s.rules == 0 && s.updated > 0) {
                         val n = ruleCount(cf.readText(Charsets.UTF_8))
                         if (n > 0) { s.rules = n; changed = true }
                     }
                 }
                 if (changed) { saveSubscriptions(app, subs); engine = buildEngine(app, includeCachedSubs = true); lastUpdate = now }
-            } catch (_: Exception) { }
+            } catch (err: Exception) { ZLog.w("AdBlock", "Error in init", err) }
         }.start()
     }
 
@@ -772,7 +772,7 @@ object AdBlock {
                         o.optBoolean("enabled", false), o.optLong("updated", 0L), o.optInt("rules", 0)
                     ))
                 }
-            } catch (_: Exception) { }
+            } catch (err: Exception) { ZLog.w("AdBlock", "Error in subscriptions", err) }
         }
         if (raw.isNullOrEmpty() || prefs.getInt(KEY_SUBS_VERSION, 1) < 2) {
             val oldDefaults = setOf(OLD_UBLOCK, OLD_UBLOCK_PRIVACY, OLD_EASYLIST)
@@ -815,7 +815,7 @@ object AdBlock {
                 }
                 saveSubscriptions(app, list)
                 engine = buildEngine(app, includeCachedSubs = true)
-            } catch (_: Exception) { }
+            } catch (err: Exception) { ZLog.w("AdBlock", "Error in fetchAndRebuild", err) }
             Handler(Looper.getMainLooper()).post { done?.invoke() }
         }.start()
     }
@@ -873,7 +873,7 @@ object AdBlock {
             try {
                 val e = buildEngine(app, includeCachedSubs = true)
                 engine = e
-            } catch (_: Exception) { }
+            } catch (err: Exception) { ZLog.w("AdBlock", "Error in rebuildAsync", err) }
             Handler(Looper.getMainLooper()).post { done() }
         }.start()
     }
@@ -896,7 +896,7 @@ object AdBlock {
                 } catch (_: Exception) { failed++ }
             }
             saveSubscriptions(app, subs)
-            try { engine = buildEngine(app, includeCachedSubs = true); lastUpdate = now } catch (_: Exception) { }
+            try { engine = buildEngine(app, includeCachedSubs = true); lastUpdate = now } catch (err: Exception) { ZLog.w("AdBlock", "Error in updateAll", err) }
             Handler(Looper.getMainLooper()).post { callback(ok, failed) }
         }.start()
     }
@@ -933,7 +933,7 @@ object AdBlock {
             try {
                 val t = c.assets.open("builtin-filters.txt").bufferedReader().use { it.readText() }
                 b.parse(t)
-            } catch (_: Exception) { }
+            } catch (err: Exception) { ZLog.w("AdBlock", "Error in buildEngine", err) }
         }
         val custom = customFilters(c)
         if (custom.isNotBlank()) b.parse(custom)
@@ -941,7 +941,7 @@ object AdBlock {
             for (s in subscriptions(c)) {
                 if (!s.enabled) continue
                 val f = cacheFile(c, s.url)
-                if (f.exists()) try { b.parse(f.readText(Charsets.UTF_8)) } catch (_: Exception) { }
+                if (f.exists()) try { b.parse(f.readText(Charsets.UTF_8)) } catch (err: Exception) { ZLog.w("AdBlock", "Error in buildEngine", err) }
             }
         }
         val e = b.build()

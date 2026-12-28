@@ -111,7 +111,7 @@ class QrActivity : Activity(), SurfaceHolder.Callback, Camera.PreviewCallback {
     override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {}
     override fun surfaceDestroyed(holder: SurfaceHolder) {
         camera?.let {
-            try { it.setPreviewCallback(null); it.stopPreview(); it.release() } catch (_: Exception) { }
+            try { it.setPreviewCallback(null); it.stopPreview(); it.release() } catch (err: Exception) { ZLog.w("QrActivity", "Error in surfaceDestroyed", err) }
         }
         camera = null
     }
@@ -135,9 +135,8 @@ class QrActivity : Activity(), SurfaceHolder.Callback, Camera.PreviewCallback {
                     finish()
                 }
             }
-        } catch (_: Exception) {
-        } finally {
-            try { reader.reset() } catch (_: Exception) { }
+        } catch (err: Exception) { ZLog.w("QrActivity", "Error in onPreviewFrame", err) } finally {
+            try { reader.reset() } catch (err: Exception) { ZLog.w("QrActivity", "Error in onPreviewFrame", err) }
         }
     }
 
@@ -151,7 +150,7 @@ class QrActivity : Activity(), SurfaceHolder.Callback, Camera.PreviewCallback {
 
     override fun onPause() {
         super.onPause()
-        camera?.let { try { it.setPreviewCallback(null); it.stopPreview(); it.release() } catch (_: Exception) { } }
+        camera?.let { try { it.setPreviewCallback(null); it.stopPreview(); it.release() } catch (err: Exception) { ZLog.w("QrActivity", "Error in onPause", err) } }
         camera = null
     }
 }

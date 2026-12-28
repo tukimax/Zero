@@ -58,7 +58,7 @@ class Db(c: Context) : SQLiteOpenHelper(c, "zero.db", null, 4) {
             val nameIndex = c.getColumnIndex("name")
             while (c.moveToNext()) if (nameIndex >= 0 && c.getString(nameIndex) == column) exists = true
         }
-        if (!exists) try { d.execSQL("ALTER TABLE $table ADD COLUMN $column $def") } catch (_: Exception) { }
+        if (!exists) try { d.execSQL("ALTER TABLE $table ADD COLUMN $column $def") } catch (err: Exception) { ZLog.w("Data", "Error in ensureColumn", err) }
     }
 
     private fun createItems(d: SQLiteDatabase) =
