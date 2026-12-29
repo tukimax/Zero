@@ -153,7 +153,7 @@ internal class HomeBridge(private val owner: MainActivity, private val w: WebVie
             val url = try { w.url ?: "" } catch (e: Exception) { "" }
             val st = owner.state(w)
             // Only the local homepage WebView may use this bridge.
-            if (w === owner.web && !st.page && !st.savedLoading && url.startsWith(HOME_URL)) owner.openSearch()
+            if (w === owner.web && !st.page && !st.savedLoading && (url.startsWith(HOME_URL) || url == "about:blank" || url.startsWith("data:"))) owner.openSearch()
             else ZLog.w("MainActivity", "Blocked ZeroHome.search from $url")
         }
     }

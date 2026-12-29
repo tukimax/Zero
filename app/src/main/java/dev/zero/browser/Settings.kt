@@ -174,8 +174,11 @@ object SiteConfig {
     fun userAgentString(c: Context, host: String?): String {
         val s = effective(c, host)
         val p = c.zeroPrefs
-        val name = if (s.desktop && (s.userAgent.isEmpty() || s.userAgent == "Default")) {
-            p.getString("desktop_ua", "Windows (Chrome)") ?: "Windows (Chrome)"
+        val mobile = s.userAgent.isEmpty() || s.userAgent == "Default" ||
+            s.userAgent.startsWith("Android") || s.userAgent == "iPhone"
+        val name = if (s.desktop && mobile) {
+            (p.getString("desktop_ua", "Windows (Chrome)") ?: "Windows (Chrome)")
+                .let { if (it == "Default") "Windows (Chrome)" else it }
         } else s.userAgent.ifEmpty { "Default" }
         val preset = userAgentValue(c, name) ?: userAgentValue(c, "Default")
         return preset ?: defaultUserAgent(c)

@@ -242,13 +242,15 @@ internal fun MainActivity.showMenu() {
 
     val desktopOn = page && SiteConfig.effective(this, currentHost()).desktop
     val incognitoOn = state(web).incognito
+    val night = prefs.prefBool("night_filter", false)
     val items = orderedMenu().map { (name, icon) ->
         val shown = when {
+            name == "Night mode" && night -> R.drawable.i_sun
             name == "Desktop site" && desktopOn -> R.drawable.i_phone
             name == "Incognito mode" && incognitoOn -> R.drawable.i_ghost_on
             else -> icon
         }
-        Triple(name, shown, actions[name])
+        Triple(if (name == "Night mode" && night) "Day mode" else name, shown, actions[name])
     }
     val width = resources.displayMetrics.widthPixels
     val pages = LinearLayout(this)
@@ -302,6 +304,16 @@ internal fun MainActivity.showMenu() {
     foot.addView(icon(R.drawable.i_down) { dialog.dismiss() }, dp(64), dp(42))
     content.addView(foot)
     dialog = sheet(content)
+    if (night) {
+        content.background = round(0xFF1F1F1F.toInt(), 24)
+        val light = 0xFFD6D6D6.toInt()
+        tintIcons(content, android.content.res.ColorStateList.valueOf(light))
+        fun colorText(v: View) {
+            if (v is TextView) v.setTextColor(light)
+            if (v is ViewGroup) for (i in 0 until v.childCount) colorText(v.getChildAt(i))
+        }
+        colorText(content)
+    }
 }
 
 
@@ -347,7 +359,7 @@ internal fun MainActivity.favoriteMenu(href: String) {
         Triple("Open in new tab", R.drawable.i_newtab, { newTab(entry.url); Unit }),
         Triple("Sort", R.drawable.i_sort, { sortFavorite(entry.id) }),
         Triple("Edit", R.drawable.i_pencil, { editFavorite(entry) }),
-        Triple("Delete", R.drawable.i_trash, { db.favorite(entry.id, false); web.reload() }),
+        Triple("Delete", R.drawable.i_trash, { db.favorite(entry.id, false); loadHome(web) }),
         Triple("Copy link", R.drawable.i_link, { copyText(entry.url) }),
         Triple("Share", R.drawable.i_share, { shareText(entry.url) }),
         Triple("Customize menu", R.drawable.i_sliders, { screen("Customize context menu") })
@@ -357,7 +369,7 @@ internal fun MainActivity.favoriteMenu(href: String) {
 private fun MainActivity.sortFavorite(id: Long) {
     AlertDialog.Builder(this).setTitle("Sort").setItems(arrayOf("Move to first", "Move to last")) { _, i ->
         db.setTime(id, if (i == 0) System.currentTimeMillis() else 0L)
-        web.reload()
+        loadHome(web)
     }.show()
 }
 
@@ -377,10 +389,10 @@ private fun MainActivity.editFavorite(entry: Entry) {
     val dialog = AlertDialog.Builder(this).setTitle("Edit favorite").setView(row)
         .setPositiveButton("OK") { _, _ ->
             val u = url.text.toString().trim()
-            if (u.isNotEmpty()) { db.edit(entry.id, title.text.toString().ifBlank { u }, u, entry.folder); web.reload() }
+            if (u.isNotEmpty()) { db.edit(entry.id, title.text.toString().ifBlank { u }, u, entry.folder); loadHome(web) }
         }
         .setNegativeButton("Cancel", null)
-        .setNeutralButton("Delete") { _, _ -> db.favorite(entry.id, false); web.reload() }
+        .setNeutralButton("Delete") { _, _ -> db.favorite(entry.id, false); loadHome(web) }
         .create()
     dialog.window?.setBackgroundDrawable(round(-1, 24))
     dialog.show()

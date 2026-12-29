@@ -161,9 +161,15 @@ internal fun MainActivity.applySiteSettings(w: WebView, host: String?) {
 }
 
 internal fun MainActivity.applyDarkModeCss(js: StringBuilder, night: Boolean) {
-    val css = "html{filter:invert(92%) hue-rotate(180deg)}img,video,picture,canvas,svg{filter:invert(100%) hue-rotate(180deg)}"
-    js.append("try{var s=document.getElementById('zero-night');if(").append(if (night) "true" else "false").append("){if(!s){s=document.createElement('style');s.id='zero-night';(document.head||document.documentElement).appendChild(s)}s.textContent=")
-        .append(JSONObject.quote(css)).append("}else if(s){s.remove()}}catch(e){}\n")
+    val invert = "html{filter:invert(92%) hue-rotate(180deg)}img,video,picture,canvas,svg,iframe{filter:invert(100%) hue-rotate(180deg)}"
+    // Only light pages are inverted: inverting a dark site would turn it white.
+    js.append("try{var s=document.getElementById('zero-night');if(s){s.remove()}if(").append(night).append("){")
+        .append("var bg=function(e){while(e&&e.nodeType===1){var m=getComputedStyle(e).backgroundColor.match(/[\\d.]+/g);")
+        .append("if(m&&!(m.length>3&&+m[3]<0.5))return(0.299*m[0]+0.587*m[1]+0.114*m[2])/255;e=e.parentElement}return null};")
+        .append("var l=bg(document.elementFromPoint(innerWidth/2,innerHeight/2)||document.body);if(l===null)l=bg(document.body);")
+        .append("if(l===null||l>0.5){s=document.createElement('style');s.id='zero-night';s.textContent=")
+        .append(JSONObject.quote(invert))
+        .append(";(document.head||document.documentElement).appendChild(s)}}}catch(e){}\n")
 }
 
 internal fun MainActivity.injectPageTools(w: WebView, url: String) {
@@ -172,6 +178,10 @@ internal fun MainActivity.injectPageTools(w: WebView, url: String) {
     val host = try { Uri.parse(url).host ?: "" } catch (_: Exception) { "" }.ifEmpty { st.lastHost }
     val js = StringBuilder()
     applyDarkModeCss(js, prefs.prefBool("night_filter", false))
+    // A desktop user-agent alone is not enough: pages with width=device-width stay in mobile layout.
+    if (SiteConfig.effective(this, host.ifEmpty { null }).desktop) {
+        js.append("try{var v=document.querySelector('meta[name=viewport]');if(!v){v=document.createElement('meta');v.name='viewport';(document.head||document.documentElement).appendChild(v)}if(v.content!=='width=1100')v.content='width=1100';}catch(e){}\n")
+    }
     val adEnabled = prefs.prefBool("adblock", true) && host.isNotEmpty() &&
         SiteConfig.effective(this, host).adblock && !AdBlock.isPageWhitelisted(url, host)
     if (adEnabled) {

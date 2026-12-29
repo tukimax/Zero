@@ -84,6 +84,15 @@ internal fun MainActivity.applyChromeColors() {
     val bg = if (dark) 0xFF1B1B1B.toInt() else Color.WHITE
     val fg = if (dark) Color.WHITE else TEXT
     root.setBackgroundColor(bg)
+    @Suppress("DEPRECATION")
+    run {
+        window.statusBarColor = bg
+        window.navigationBarColor = bg
+        var light = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
+        if (android.os.Build.VERSION.SDK_INT >= 26) light = light or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
+        val flags = window.decorView.systemUiVisibility
+        window.decorView.systemUiVisibility = if (dark) flags and light.inv() else flags or light
+    }
     header.setBackgroundColor(bg)
     footer.setBackgroundColor(bg)
     toolbar.setBackgroundColor(bg)

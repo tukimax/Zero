@@ -5,7 +5,7 @@ android {
     defaultConfig {
         applicationId = "dev.zero.browser"
         minSdk = 24; targetSdk = 35
-        versionCode = 15; versionName = "0.4.8"
+        versionCode = 17; versionName = "0.5.0"
     }
     buildTypes {
         release {
