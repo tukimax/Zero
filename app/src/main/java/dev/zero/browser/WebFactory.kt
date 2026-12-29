@@ -232,6 +232,11 @@ internal fun MainActivity.createWeb(incognito: Boolean = false): WebView {
 
     }
     w.webChromeClient = object : WebChromeClient() {
+        override fun onReceivedIcon(view: WebView, icon: android.graphics.Bitmap?) {
+            val url = view.url ?: return
+            if (icon != null && state(view).page && !state(view).incognito) saveFavicon(url, icon)
+        }
+
         override fun onReceivedTitle(view: WebView, title: String?) {
             if (view === web && state(view).page) updateChrome()
         }

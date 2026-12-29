@@ -47,6 +47,13 @@ import java.util.UUID
 
 internal fun MainActivity.longPress(w: WebView): Boolean {
     val hit = w.hitTestResult
+    if (!state(w).page) {
+        // Homepage: the only links are favorites (their icon makes it an image link).
+        if (hit.type != WebView.HitTestResult.SRC_ANCHOR_TYPE && hit.type != WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE) return false
+        val handler = Handler(Looper.getMainLooper()) { msg -> msg.data.getString("url")?.let { favoriteMenu(it) }; true }
+        w.requestFocusNodeHref(handler.obtainMessage())
+        return true
+    }
     when (hit.type) {
         WebView.HitTestResult.SRC_ANCHOR_TYPE -> contextMenu(hit.extra, null)
         WebView.HitTestResult.IMAGE_TYPE -> contextMenu(null, hit.extra)
@@ -331,4 +338,51 @@ internal fun MainActivity.addBookmarkDialog() {
         .create()
     dialog.window?.setBackgroundDrawable(round(-1, 24))
     dialog.show()
+}
+
+internal fun MainActivity.favoriteMenu(href: String) {
+    val entry = db.list("b", "", limit = 100000).firstOrNull { it.fav && it.url.trimEnd('/') == href.trimEnd('/') } ?: return
+    iconMenu(listOf(
+        Triple("Open in background", R.drawable.i_bgtab, { val current = web; newTab(entry.url); web = current; render() }),
+        Triple("Open in new tab", R.drawable.i_newtab, { newTab(entry.url); Unit }),
+        Triple("Sort", R.drawable.i_sort, { sortFavorite(entry.id) }),
+        Triple("Edit", R.drawable.i_pencil, { editFavorite(entry) }),
+        Triple("Delete", R.drawable.i_trash, { db.favorite(entry.id, false); web.reload() }),
+        Triple("Copy link", R.drawable.i_link, { copyText(entry.url) }),
+        Triple("Share", R.drawable.i_share, { shareText(entry.url) }),
+        Triple("Customize menu", R.drawable.i_sliders, { screen("Customize context menu") })
+    ))
+}
+
+private fun MainActivity.sortFavorite(id: Long) {
+    AlertDialog.Builder(this).setTitle("Sort").setItems(arrayOf("Move to first", "Move to last")) { _, i ->
+        db.setTime(id, if (i == 0) System.currentTimeMillis() else 0L)
+        web.reload()
+    }.show()
+}
+
+private fun MainActivity.editFavorite(entry: Entry) {
+    val row = LinearLayout(this).apply { setPadding(dp(18), dp(8), dp(18), 0) }
+    val image = android.widget.ImageView(this).apply {
+        val site = favicon(entry.url)
+        if (site != null) setImageBitmap(site) else setImageResource(R.drawable.i_star)
+        setPadding(dp(10), dp(10), dp(10), dp(10)); background = round(0xFFF5F5F5.toInt(), 28)
+    }
+    val fields = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(14), 0, 0, 0) }
+    val title = android.widget.EditText(this).apply { textSize = 14f; setSingleLine(); setText(entry.title) }
+    val url = android.widget.EditText(this).apply { textSize = 14f; setSingleLine(); setText(entry.url) }
+    fields.addView(title); fields.addView(url)
+    row.addView(image, dp(48), dp(48))
+    row.addView(fields, LinearLayout.LayoutParams(0, -2, 1f))
+    val dialog = AlertDialog.Builder(this).setTitle("Edit favorite").setView(row)
+        .setPositiveButton("OK") { _, _ ->
+            val u = url.text.toString().trim()
+            if (u.isNotEmpty()) { db.edit(entry.id, title.text.toString().ifBlank { u }, u, entry.folder); web.reload() }
+        }
+        .setNegativeButton("Cancel", null)
+        .setNeutralButton("Delete") { _, _ -> db.favorite(entry.id, false); web.reload() }
+        .create()
+    dialog.window?.setBackgroundDrawable(round(-1, 24))
+    dialog.show()
+    dialog.getButton(AlertDialog.BUTTON_NEUTRAL)?.setTextColor(0xFFB3303A.toInt())
 }

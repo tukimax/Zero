@@ -82,3 +82,26 @@ fun Context.enabledContextItems(): List<Pair<String, Int>> {
     val set = raw.split(",").filter { it.isNotEmpty() }.toSet()
     return contextItems.filter { it.first in set }
 }
+
+/** Rounded card menu with icons. It stays open until an item or the outside is tapped. */
+fun android.app.Activity.iconMenu(items: List<Triple<String, Int, () -> Unit>>) {
+    val dialog = android.app.Dialog(this)
+    dialog.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE)
+    val box = android.widget.LinearLayout(this).apply {
+        orientation = android.widget.LinearLayout.VERTICAL; setPadding(0, dp(10), 0, dp(10))
+    }
+    items.forEach { (name, icon, action) ->
+        val color = if (name == "Delete") 0xFFB3303A.toInt() else 0xFF222222.toInt()
+        box.addView(label(name, 14f).apply {
+            setTextColor(color); gravity = android.view.Gravity.CENTER_VERTICAL; setPadding(dp(18), 0, dp(18), 0)
+            val drawable = getDrawable(icon)?.mutate()?.apply { setTint(color) }
+            setCompoundDrawablesRelativeWithIntrinsicBounds(drawable, null, null, null)
+            compoundDrawablePadding = dp(18)
+            setOnClickListener { dialog.dismiss(); action() }
+        }, -1, dp(50))
+    }
+    dialog.setContentView(android.widget.ScrollView(this).apply { background = round(-1, 24); addView(box) })
+    dialog.window?.setBackgroundDrawableResource(android.R.color.transparent)
+    dialog.show()
+    dialog.window?.setLayout(dp(250), -2)
+}

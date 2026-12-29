@@ -75,7 +75,9 @@ object HomePage {
                 val host = try { android.net.Uri.parse(e.url).host ?: e.title } catch (_: Exception) { e.title }
                 val letter = (e.title.trim().firstOrNull() ?: host.firstOrNull() ?: '?').uppercaseChar().toString()
                 val tileBg = if (favColor == "Monochrome") "#2F5BEA" else "hsl(${hue(host)}, 65%, 52%)"
-                val tile = "<div class=\"fav-icon\" style=\"background:$tileBg\">${esc(letter)}</div>"
+                val site = c.faviconData(e.url)
+                val tile = if (site == null) "<div class=\"fav-icon\" style=\"background:$tileBg\">${esc(letter)}</div>"
+                    else "<div class=\"fav-icon\" style=\"background:#f2f2f2\"><img src=\"$site\" width=\"55%\"></div>"
                 val title = "<div class=\"fav-title\">${esc(e.title)}</div>"
                 val inner = if (favStyle == "Text first") title + tile else tile + title
                 if (interactive) {
@@ -111,7 +113,7 @@ body{min-height:100vh;display:flex;flex-direction:column;align-items:center;just
   font-size:${(logoHeight * 0.48).toInt()}px;font-weight:800;letter-spacing:-2px;$logoStyle }
 .search{width:100%;max-width:520px;height:52px;display:flex;align-items:center;gap:10px;padding:0 18px;margin-top:22px;cursor:pointer;font-size:15px;color:#888}
 .search svg{flex:0 0 auto}
-.favorites{display:flex;flex-wrap:wrap;justify-content:center;gap:18px 22px;margin-top:28px;max-width:520px;width:100%}
+.favorites{display:flex;flex-wrap:wrap;justify-content:flex-start;gap:18px 14px;margin-top:28px;padding:0 8px;max-width:520px;width:100%}
 .fav{display:flex;flex-direction:${favFlexDir};align-items:center;gap:8px;width:${favWidth + 20}px;min-height:${if (favHeightCss == "auto") "auto" else favHeightCss};text-decoration:none;color:#333;font-size:12px}
 .fav-icon{width:${favWidth}px;height:${if (favHeightCss == "auto") favWidth else "${favWidth}"}px;max-height:${if (favHeightCss == "auto") "none" else favHeightCss};border-radius:${favTileRadius};display:flex;align-items:center;justify-content:center;color:#fff;font-weight:700;font-size:${(favWidth * 0.4).toInt()}px;box-shadow:0 4px 12px rgba(0,0,0,.12)}
 .fav-title{text-align:center;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;width:100%}

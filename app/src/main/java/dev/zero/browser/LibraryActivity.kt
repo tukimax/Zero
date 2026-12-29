@@ -135,7 +135,10 @@ class LibraryActivity : Activity() {
             }
             val row = label(mark + title, 14f).apply {
                 maxLines = 2; ellipsize = TextUtils.TruncateAt.END
-                setCompoundDrawablesRelativeWithIntrinsicBounds(icon, 0, 0, 0)
+                val site = if (type == "s") null else favicon(e.url)
+                if (site == null) setCompoundDrawablesRelativeWithIntrinsicBounds(icon, 0, 0, 0)
+                else setCompoundDrawablesRelativeWithIntrinsicBounds(android.graphics.drawable.BitmapDrawable(
+                    resources, android.graphics.Bitmap.createScaledBitmap(site, dp(22), dp(22), true)), null, null, null)
                 compoundDrawablePadding = dp(12)
                 setPadding(dp(14), 0, dp(14), 0)
                 setOnClickListener {
@@ -250,28 +253,25 @@ class LibraryActivity : Activity() {
     }
 
     private fun menu(anchor: TextView, e: Entry) {
-        val names = mutableListOf("Open in background", "Open in new tab", "Delete", "Copy link", "Share")
-        if (type == "b") names.addAll(2, listOf("Edit", if (e.fav) "Remove from homepage" else "Add to homepage"))
-        val popup = PopupMenu(this, anchor, Gravity.END)
-        names.forEach { popup.menu.add(it) }
-        popup.setOnMenuItemClickListener {
-            when (it.title.toString()) {
-                "Open in background" -> { background.add(e.url); send(Intent()) }
-                "Open in new tab" -> open(e.url, true)
-                "Edit" -> editor(e)
-                "Add to homepage" -> { db.favorite(e.id, true); Toast.makeText(this, "Added to homepage", Toast.LENGTH_SHORT).show(); refresh() }
-                "Remove from homepage" -> { db.favorite(e.id, false); Toast.makeText(this, "Removed from homepage", Toast.LENGTH_SHORT).show(); refresh() }
-                "Delete" -> { confirm("Delete this item?") { deleteEntry(e.id) } }
-                "Copy link" -> {
-                    (getSystemService(CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("url", e.url))
-                    Toast.makeText(this, "Link copied", Toast.LENGTH_SHORT).show()
-                }
-                "Share" -> startActivity(Intent.createChooser(
-                    Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, e.url), "Share"))
-            }
-            true
+        val items = mutableListOf<Triple<String, Int, () -> Unit>>(
+            Triple("Open in background", R.drawable.i_bgtab, { background.add(e.url); send(Intent()); Unit }),
+            Triple("Open in new tab", R.drawable.i_newtab, { open(e.url, true) })
+        )
+        if (type == "b") {
+            items.add(Triple("Edit", R.drawable.i_pencil, { editor(e) }))
+            items.add(Triple(if (e.fav) "Remove from homepage" else "Add to homepage", R.drawable.i_homeadd,
+                { db.favorite(e.id, !e.fav); refresh() }))
         }
-        popup.show()
+        items.add(Triple("Delete", R.drawable.i_trash, { confirm("Delete this item?") { deleteEntry(e.id) } }))
+        items.add(Triple("Copy link", R.drawable.i_link, {
+            (getSystemService(CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("url", e.url))
+            Toast.makeText(this, "Link copied", Toast.LENGTH_SHORT).show()
+        }))
+        items.add(Triple("Share", R.drawable.i_share, {
+            startActivity(Intent.createChooser(
+                Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, e.url), "Share"))
+        }))
+        iconMenu(items)
     }
 
     private fun editor(e: Entry?) {

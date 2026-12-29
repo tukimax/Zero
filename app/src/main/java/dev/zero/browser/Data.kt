@@ -143,6 +143,9 @@ class Db(c: Context) : SQLiteOpenHelper(c, "zero.db", null, 4) {
     }
 
     fun delete(id: Long) { writableDatabase.delete("item", "id=$id", null) }
+    fun setTime(id: Long, time: Long) {
+        writableDatabase.update("item", ContentValues().apply { put("time", time) }, "id=$id", null)
+    }
     fun clear(type: String) { writableDatabase.delete("item", "type=?", arrayOf(type)) }
 
     fun addDownload(url: String, name: String, path: String, mime: String): Long {
