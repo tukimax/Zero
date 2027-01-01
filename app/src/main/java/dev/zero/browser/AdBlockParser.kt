@@ -1,18 +1,275 @@
 package dev.zero.browser
 
-import android.content.Context
-import android.net.Uri
-import android.os.Handler
-import android.os.Looper
-import org.json.JSONArray
-import org.json.JSONObject
-import java.io.File
-import java.net.HttpURLConnection
-import java.net.URL
-import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.atomic.AtomicLong
+internal const val MAX_FILTER_LINE = 8192
+private const val MAX_UNINDEXED_RULES = 2048
 
-internal class EngineBuilder {
+/** The same Adblock Plus grammar is used for subscriptions, local filters and the picker. */
+internal object AbpFilters {
+    private val defaults = RuleOptions()
+    private val types = mapOf(
+        "document" to T_DOC, "subdocument" to T_SUB, "script" to T_SCRIPT, "image" to T_IMAGE,
+        "stylesheet" to T_STYLE, "object" to T_OBJECT, "font" to T_FONT, "media" to T_MEDIA,
+        "xmlhttprequest" to T_XHR, "websocket" to T_WS, "ping" to T_PING, "other" to T_OTHER,
+        "popup" to T_POPUP
+    )
+    private val cssFunctions = setOf(
+        "not", "has", "is", "where", "nth-child", "nth-last-child", "nth-of-type", "nth-last-of-type",
+        "lang", "dir", "host", "host-context", "slotted", "part", "state"
+    )
+
+    private enum class Branch { ACTIVE, ELSE_ONLY, SKIP }
+
+    private fun startsCondition(line: String) =
+        line.startsWith("!#if") && (line.length == 4 || line[4].isWhitespace())
+
+    fun lines(source: Sequence<String>): Sequence<String> = sequence {
+        val branches = Array(33) { Branch.ACTIVE }
+        var depth = 0
+        for (raw in source) {
+            val line = raw.removePrefix("\uFEFF").trim()
+            if (line.isEmpty()) continue
+            if (line.startsWith('!')) {
+                // Evaluate only the ABP condition. Skip both branches of unknown
+                // conditions and keep nested directives inside an inactive parent.
+                when {
+                    startsCondition(line) -> {
+                        // Ignore excessive nesting, but still consume the entire
+                        // stream for UTF-8 validation and resume after its end.
+                        if (depth >= branches.lastIndex) { depth++; continue }
+                        val branch = if (branches[depth] != Branch.ACTIVE) Branch.SKIP
+                            else when (line.substring(4).trim()) {
+                                "ext_abp" -> Branch.ACTIVE
+                                "!ext_abp" -> Branch.ELSE_ONLY
+                                else -> Branch.SKIP
+                            }
+                        branches[++depth] = branch
+                    }
+                    line == "!#else" && depth in 1..branches.lastIndex ->
+                        branches[depth] = if (branches[depth] == Branch.ELSE_ONLY) Branch.ACTIVE else Branch.SKIP
+                    line == "!#endif" && depth > 0 -> depth--
+                }
+                continue
+            }
+            if (depth > branches.lastIndex || branches[depth] != Branch.ACTIVE ||
+                (line.startsWith('[') && '#' !in line)) continue
+            yield(line)
+        }
+    }
+
+    /** Browser actions always create unconditional rules. Preserve the header
+     * and every conditional branch, even if the last !#endif is missing. */
+    fun withRule(source: String, rule: String, opposite: String?): String {
+        if (source.isBlank()) return rule
+        var depth = 0
+        var insertAt = -1
+        var found = false
+        return buildString(source.length + rule.length + 2) {
+            for (raw in source.lineSequence()) {
+                val line = raw.removePrefix("\uFEFF").trim()
+                when {
+                    startsCondition(line) -> {
+                        if (insertAt < 0) insertAt = length
+                        depth++
+                    }
+                    line == "!#endif" && depth > 0 -> depth--
+                    depth == 0 -> {
+                        if (opposite != null && line.equals(opposite, true)) continue
+                        if (line.equals(rule, ignoreCase = opposite != null)) found = true
+                    }
+                }
+                append(raw).append('\n')
+            }
+            if (!found) insert(if (insertAt < 0) length else insertAt, "$rule\n")
+            setLength(length - 1)
+        }
+    }
+
+    fun rule(line: String): AbpRule? {
+        if (line.isEmpty() || line.length > MAX_FILTER_LINE || line.startsWith('!') || '\u0000' in line) return null
+        val hash = line.indexOf('#')
+        if (hash < 0) return network(line)
+        val exception = line.startsWith("#@#", hash)
+        val extended = line.startsWith("#?#", hash)
+        if (!exception && !extended && !line.startsWith("##", hash)) return null
+        val sites = domains(line.substring(0, hash).trim(), ',') ?: return null
+        if (extended && sites.includes.isEmpty()) return null
+        val raw = line.substring(hash + if (exception || extended) 3 else 2).trim()
+        val selector = parseSelector(raw, extended, exception) ?: return null
+        return CosmeticRule(selector, sites, exception)
+    }
+
+    fun validSelector(s: String): Boolean = parseSelector(s, extended = false, exception = false) != null
+
+    /** Only CSS selectors are emitted into a style element. Quoted attribute
+     * values can contain punctuation such as semicolons in a style attribute. */
+    private fun parseSelector(s: String, extended: Boolean, exception: Boolean): String? {
+        if (s.isEmpty() || s[0] in "^+>~!" || s.endsWith(',') || s.contains("</style", true)) return null
+        var quote: Char? = null
+        var escaped = false
+        var attribute = false
+        var depth = 0
+        var colon = -1
+        var converted: StringBuilder? = null
+        var copied = 0
+        for (i in s.indices) {
+            val ch = s[i]
+            if (ch.isISOControl() || ch == '\u2028' || ch == '\u2029') return null
+            if (escaped) { escaped = false; continue }
+            if (ch == '\\') { escaped = true; continue }
+            if (quote != null) {
+                if (ch == quote) quote = null
+                continue
+            }
+            when (ch) {
+                '\'', '"' -> quote = ch
+                '{', '}', ';', '@', '/' -> return null
+                '[' -> { if (attribute) return null; attribute = true }
+                ']' -> { if (!attribute) return null; attribute = false }
+                '^' -> if (!attribute) return null
+                ':' -> if (!attribute) colon = i
+                '(' -> {
+                    if (attribute || ++depth > 16 || colon < 0) return null
+                    val function = s.substring(colon + 1, i).lowercase()
+                    // Convert the pseudo-class only. The same text in an
+                    // attribute value is literal, including in an exception.
+                    if ((extended || exception) && function == "-abp-has") {
+                        val out = converted ?: StringBuilder(s.length).also { converted = it }
+                        out.append(s, copied, colon).append(":has")
+                        copied = i
+                    } else if (function !in cssFunctions) return null
+                    colon = -1
+                }
+                ')' -> if (attribute || --depth < 0) return null
+            }
+        }
+        if (quote != null || escaped || attribute || depth != 0) return null
+        val out = converted ?: return if (extended) null else s
+        return out.append(s, copied, s.length).toString()
+    }
+
+    // WebView sends internationalized host names in ASCII. A Unicode
+    // exclusion must match that name, or its rule would apply to extra sites.
+    private fun asciiDomain(name: String): String? {
+        if (name.all { it.code < 128 }) return name
+        val ascii = try { java.net.IDN.toASCII(name) } catch (_: IllegalArgumentException) { return null }
+        // An IDN mapping must never introduce a wildcard or separator into a pattern.
+        return ascii.takeIf { value ->
+            value.length in 1..253 && !value.startsWith('.') && ".." !in value &&
+                value.all { it.isLetterOrDigit() || it in "._-" }
+        }
+    }
+
+    private fun domains(text: String, separator: Char): DomainCond? {
+        if (text.isEmpty()) return DomainCond.ANY
+        if (text.count { it == separator } >= 512) return null
+        val inc = ArrayList<String>()
+        val exc = ArrayList<String>()
+        for (raw in text.split(separator)) {
+            val token = raw.trim()
+            val neg = token.startsWith('~')
+            if (".." in token) return null
+            val domain = normalizeHost(token.removePrefix("~"))
+            val entity = domain.endsWith(".*")
+            val name = asciiDomain(domain.removeSuffix(".*"))?.lowercase() ?: return null
+            if (name.isEmpty() || name.length > 253) return null
+            if (name.startsWith('[')) {
+                if (entity || !name.endsWith(']') || ':' !in name ||
+                    name.substring(1, name.lastIndex).any { it !in "0123456789abcdef:." }) return null
+            } else if (name.startsWith('.') || name.endsWith('.') ||
+                name.any { !it.isLetterOrDigit() && it !in "._-" }) return null
+            val canonical = if (entity) "$name.*" else name
+            if (neg) exc.add(canonical) else inc.add(canonical)
+        }
+        return DomainCond(inc, exc)
+    }
+
+    /** Unknown options invalidate the entire rule, including negated ones.
+     * Dropping a restriction would silently broaden a block or exception. */
+    private fun options(text: String, exception: Boolean): RuleOptions? {
+        if (text.isEmpty() || text.count { it == ',' } >= 32) return null
+        val result = RuleOptions()
+        for (part in text.split(',')) {
+            val option = part.trim().lowercase()
+            val neg = option.startsWith('~')
+            val name = option.removePrefix("~")
+            when {
+                name.startsWith("domain=") -> {
+                    if (neg || result.domains !== DomainCond.ANY) return null
+                    val value = name.substringAfter('=')
+                    if (value.isBlank()) return null
+                    result.domains = domains(value, '|') ?: return null
+                }
+                name == "third-party" -> {
+                    if (result.thirdParty != null) return null
+                    result.thirdParty = !neg
+                }
+                option == "match-case" -> result.matchCase = true
+                exception && option == "elemhide" -> result.pageExceptions = result.pageExceptions or ALLOW_ELEMENT_HIDE
+                exception && option == "generichide" -> result.pageExceptions = result.pageExceptions or ALLOW_GENERIC_HIDE
+                exception && option == "genericblock" -> result.pageExceptions = result.pageExceptions or ALLOW_GENERIC_BLOCK
+                else -> {
+                    val bit = types[name] ?: return null
+                    if (neg) result.notTypeMask = result.notTypeMask or bit
+                    else {
+                        result.typeMask = result.typeMask or bit
+                        if (exception && bit == T_DOC) result.pageExceptions = result.pageExceptions or ALLOW_DOCUMENT
+                    }
+                }
+            }
+        }
+        return result.takeIf { (it.typeMask and it.notTypeMask) == 0 }
+    }
+
+    private fun network(line: String): NetworkRule? {
+        val exception = line.startsWith("@@")
+        val body = if (exception) line.substring(2) else line
+        val dollar = body.lastIndexOf('$')
+        var pattern = when {
+            dollar < 0 -> body
+            dollar == 0 -> "*" // e.g. $image,domain=example.com
+            else -> body.substring(0, dollar)
+        }
+        if (pattern.isEmpty() || pattern.length > 2048 || pattern == "|" || pattern == "||" ||
+            pattern.any { it.isWhitespace() || it.isISOControl() }) return null
+        if (pattern.startsWith("||") && pattern.any { it.code >= 128 }) {
+            val host = pattern.substring(2).takeWhile { it !in "^/:?|" }
+            val ascii = asciiDomain(host) ?: return null
+            if (host != ascii) pattern = "||$ascii" + pattern.substring(2 + host.length)
+            if (pattern.length > 2048) return null
+        }
+        // Arbitrary subscription regexes do not run on the request thread.
+        if (pattern.startsWith('/') && pattern.endsWith('/') && pattern.length > 2) return null
+        val opts = if (dollar < 0) defaults else options(body.substring(dollar + 1), exception) ?: return null
+        val stars = pattern.count { it == '*' }
+        if (stars > 10 || (stars >= 5 && pattern.split('*', '^', '|').none { it.length >= 5 })) return null
+        val key = if (opts.matchCase) pattern else pattern.lowercase()
+        return NetworkRule(key, exception, opts, hostAnchor(key))
+    }
+
+    private fun hostAnchor(pattern: String): String? {
+        if (pattern.startsWith("|http", true) && pattern.endsWith('|') && '*' !in pattern && '^' !in pattern) {
+            val uri = try { java.net.URI(pattern.substring(1, pattern.lastIndex)) } catch (_: Exception) { return null }
+            return uri.host?.let(::normalizeHost)
+        }
+        if (!pattern.startsWith("||")) return null
+        val rest = pattern.substring(2)
+        if (rest.startsWith('[')) {
+            val end = rest.indexOf(']')
+            if (end < 2 || (end < rest.lastIndex && rest[end + 1] !in "^/:?|")) return null
+            return rest.substring(0, end + 1).lowercase()
+        }
+        val raw = rest.takeWhile { it.isLetterOrDigit() || it in "._-" }
+        // Without a separator, ||example.com can match the start of a longer
+        // host label. Such rules must not be indexed as an exact host suffix.
+        val next = rest.getOrNull(raw.length) ?: return null
+        if (next !in "^/:?|" || raw.endsWith('.')) return null
+        val host = normalizeHost(raw)
+        if ('.' !in host || host.split('.').any { it.isEmpty() || it.startsWith('-') || it.endsWith('-') }) return null
+        return host
+    }
+}
+
+internal class EngineBuilder(private val ruleLimit: Int = 250_000) {
     private val hostRules = HashMap<String, MutableList<NetworkRule>>()
     private val tokenRules = HashMap<String, MutableList<NetworkRule>>()
     private val fallbackRules = ArrayList<NetworkRule>()
@@ -20,282 +277,88 @@ internal class EngineBuilder {
     private val cosmeticByDomain = HashMap<String, MutableList<CosmeticRule>>()
     private val entityCosmetic = ArrayList<CosmeticRule>()
     private val genericExceptionSelectors = HashSet<String>()
-    private val genericScriptlets = ArrayList<ScriptletRule>()
-    private val scriptletsByDomain = HashMap<String, MutableList<ScriptletRule>>()
-    private val entityScriptlets = ArrayList<ScriptletRule>()
-    private val cosmeticExceptions = ArrayList<NetworkRule>()
+    private val pageExceptions = ArrayList<NetworkRule>()
+    private var unindexedPages = 0
+    private var unindexedBlocks = 0
     private var networkCount = 0
     private var cosmeticCount = 0
-    private var scriptletCount = 0
-    private val badKeys = HashSet<String>()
     private val seen = HashSet<String>()
+    private var remainingChars = ruleLimit.toLong() * 128
+    private var remainingDomains = ruleLimit.toLong() * 2
+    // EasyList and EasyPrivacy place many exceptions after the blocking
+    // rules. Keep room for them inside the same memory and lookup limits.
+    private var reserved = minOf(4096, ruleLimit / 16)
+    var truncated = false
+        private set
 
-    /** Run over every list first, so $badfilter in one list also cancels rules from another. */
-    fun scanBadFilters(text: String) {
-        for (raw in text.lineSequence()) {
-            val l = raw.trim()
-            val idx = l.lastIndexOf('$')
-            if (!l.startsWith("!") && idx > 0 && l.substring(idx + 1).contains("badfilter")) badKeys.add(badKey(l))
+    fun parse(text: String) = parse(text.lineSequence())
+
+    fun parse(lines: Sequence<String>) {
+        for (line in AbpFilters.lines(lines)) {
+            if (line in seen) continue
+            if (seen.size >= ruleLimit) { truncated = true; break }
+            if (line.length > MAX_FILTER_LINE || line.length > remainingChars) { truncated = true; continue }
+            val exceptionsOnly = seen.size >= ruleLimit - reserved || line.length > remainingChars - reserved * 128
+            if (exceptionsOnly && !line.startsWith("@@") && "#@#" !in line) {
+                truncated = true
+                continue
+            }
+            val rule = AbpFilters.rule(line) ?: continue
+            val count = rule.domains.includes.size + rule.domains.excludes.size
+            if (count > remainingDomains ||
+                (!rule.exception && (exceptionsOnly || count > remainingDomains - reserved * 2))) {
+                truncated = true
+                continue
+            }
+            when (rule) {
+                is CosmeticRule -> addCosmetic(rule)
+                is NetworkRule -> if (!addNetwork(rule)) { truncated = true; continue }
+            }
+            seen.add(line)
+            remainingChars -= line.length
+            remainingDomains -= count
+            if (rule.exception && reserved > 0) reserved--
         }
     }
 
-    fun parse(text: String) {
-        scanBadFilters(text)
-        val lines = text.lineSequence().map { it.trim() }.filter { it.isNotEmpty() && !it.startsWith("!") && !it.startsWith("[") }.toList()
-        for (line in lines) {
-            if (line.startsWith("!#")) continue
-            if (!seen.add(line)) continue // same rule already loaded from this or another list
-            if (line.contains("#@#+js(") || line.contains("##+js(")) { parseScriptlet(line); continue }
-            if (line.contains("#@#")) { parseCosmetic(line, true); continue }
-            if (line.contains("#?#") || line.contains("#\$#") || line.contains("#%#")) continue
-            if (line.contains("##")) { parseCosmetic(line, false); continue }
-            parseNetwork(line, badKeys)
-        }
-    }
-
-    private fun badKey(line: String): String {
-        return line.lowercase().replace("badfilter", "").replace(",,", ",").replace("\$,", "\$").trimEnd(',').removeSuffix("\$")
-    }
-
-    private fun parseCosmetic(line: String, exception: Boolean) {
-        val sep = if (exception) "#@#" else "##"
-        val idx = line.indexOf(sep)
-        if (idx < 0) return
-        val left = line.substring(0, idx).trim()
-        val selector = line.substring(idx + sep.length).trim()
-        if (selector.isEmpty() || selector.startsWith("+js(")) return
-        val cond = parseDomains(left)
-        if (cond == null) return
-        val generic = cond.includes.isEmpty()
-        val entity = cond.includes.any { it.contains("*") }
-        val rule = CosmeticRule(selector, cond, exception, generic, entity)
-        if (exception && cond.includes.isEmpty() && cond.excludes.isEmpty()) {
-            genericExceptionSelectors.add(selector)
-            return
-        }
-        if (generic) {
-            genericCosmetic.add(rule)
-            cosmeticCount++
-            return
-        }
-        if (entity) {
-            entityCosmetic.add(rule)
-            cosmeticCount++
-            return
-        }
-        for (d in cond.includes) {
-            cosmeticByDomain.getOrPut(d) { ArrayList() }.add(rule)
+    private fun addCosmetic(rule: CosmeticRule) {
+        val sites = rule.domains
+        when {
+            rule.exception && sites === DomainCond.ANY -> genericExceptionSelectors.add(rule.selector)
+            sites.includes.isEmpty() -> genericCosmetic.add(rule)
+            sites.includes.any { it.endsWith(".*") } -> entityCosmetic.add(rule)
+            else -> for (d in sites.includes) cosmeticByDomain.getOrPut(d) { ArrayList(1) }.add(rule)
         }
         cosmeticCount++
     }
 
-    private fun parseScriptlet(line: String) {
-        val exc = line.contains("#@#+js(")
-        val marker = if (exc) "#@#+js(" else "##+js("
-        val idx = line.indexOf(marker)
-        if (idx < 0) return
-        val left = line.substring(0, idx).trim()
-        val body = line.substring(idx + marker.length).trim().removeSuffix(")")
-        if (body.isEmpty()) return
-        val args = splitScriptletArgs(body)
-        if (args.isEmpty()) return
-        val name = args[0].trim()
-        val cond = parseDomains(left) ?: return
-        val generic = cond.includes.isEmpty()
-        val entity = cond.includes.any { it.contains("*") }
-        val rule = ScriptletRule(name, args.drop(1), cond, exc, generic, entity)
-        if (generic) { genericScriptlets.add(rule); scriptletCount++; return }
-        if (entity) { entityScriptlets.add(rule); scriptletCount++; return }
-        for (d in cond.includes) scriptletsByDomain.getOrPut(d) { ArrayList() }.add(rule)
-        scriptletCount++
-    }
-
-    private fun parseDomains(left: String): DomainCond? {
-        if (left.isEmpty()) return DomainCond(emptyList(), emptyList())
-        val inc = ArrayList<String>()
-        val exc = ArrayList<String>()
-        for (tok in left.split(',')) {
-            var d = tok.trim().lowercase()
-            if (d.isEmpty()) continue
-            if (d.contains("/") || d.contains(" ") || d.contains("#") || d.contains("|")) return null
-            var neg = false
-            if (d.startsWith("~")) { neg = true; d = d.substring(1) }
-            if (d.isEmpty()) continue
-            if (neg) exc.add(d) else inc.add(d)
-        }
-        if (inc.isEmpty() && exc.isEmpty()) return null
-        return DomainCond(inc, exc)
-    }
-
-    private fun splitScriptletArgs(s: String): List<String> {
-        val out = ArrayList<String>()
-        val cur = StringBuilder()
-        var quote = '\u0000'
-        var depth = 0
-        var i = 0
-        while (i < s.length) {
-            val c = s[i]
-            if (c == '\\' && i + 1 < s.length) { cur.append(c); cur.append(s[i + 1]); i += 2; continue }
-            if (quote != '\u0000') {
-                cur.append(c)
-                if (c == quote) quote = '\u0000'
-                i++; continue
-            }
-            if (c == '"' || c == '\'') { quote = c; cur.append(c); i++; continue }
-            if (c == '(') depth++
-            if (c == ')') depth--
-            if (c == ',' && depth <= 0) { out.add(cur.toString().trim()); cur.setLength(0); i++; continue }
-            cur.append(c); i++
-        }
-        out.add(cur.toString().trim())
-        return out
-    }
-
-    private fun parseNetwork(line: String, badKeys: Set<String>) {
-        val raw = line
-        var exception = false
-        var body = line
-        if (body.startsWith("@@")) { exception = true; body = body.substring(2) }
-        if (body.isEmpty()) return
-        if (body.startsWith("/") && body.endsWith("/") && body.length > 2) return // regex filters are rare; skip
-        var pattern = body
-        var optStr = ""
-        val dollar = body.lastIndexOf('$')
-        if (dollar > 0) {
-            val candidate = body.substring(dollar + 1)
-            if (candidate.isNotEmpty() && candidate.all { it.isLetterOrDigit() || it in "~,|=/_.*-^+:%\\\"'()[]{}" }) {
-                pattern = body.substring(0, dollar)
-                optStr = candidate
-            }
-        }
-        if (pattern.isEmpty()) return
-        val opts = RuleOptions()
-        if (optStr.isNotEmpty()) {
-            if (hasUnsupportedModifier(optStr)) return
-            for (rawOpt in optStr.split(',')) {
-                val o = rawOpt.trim()
-                if (o.isEmpty()) continue
-                val eq = o.indexOf('=')
-                var name = (if (eq >= 0) o.substring(0, eq) else o).trim()
-                val value = if (eq >= 0) o.substring(eq + 1).trim() else ""
-                var neg = false
-                if (name.startsWith("~")) { neg = true; name = name.substring(1) }
-                name = name.lowercase()
-                // redirect-rule only redirects what another rule already blocks.
-                if (name == "redirect-rule") return
-                when (name) {
-                    "third-party", "3p" -> opts.thirdParty = !neg
-                    "first-party", "1p" -> opts.thirdParty = neg
-                    "strict3p", "strict-third-party" -> opts.thirdParty = true
-                    "strict1p", "strict-first-party" -> opts.thirdParty = false
-                    "match-case" -> opts.matchCase = true
-                    "important" -> opts.important = true
-                    "badfilter" -> opts.badfilter = true
-                    "domain", "from" -> {
-                        if (name == "from") return
-                        val inc = ArrayList<String>()
-                        val exc = ArrayList<String>()
-                        value.split('|').forEach { d0 ->
-                            var d = d0.trim().lowercase()
-                            if (d.isEmpty()) return@forEach
-                            if (d.startsWith("~")) exc.add(d.substring(1)) else inc.add(d)
-                        }
-                        if (inc.isNotEmpty()) opts.includeDomains = inc
-                        if (exc.isNotEmpty()) opts.excludeDomains = exc
-                    }
-                    "denyallow" -> {
-                        opts.denyAllow = value.split('|').map { it.trim().lowercase() }.filter { it.isNotEmpty() }
-                    }
-                    "elemhide", "ehide" -> { opts.elemhide = true; if (!neg) opts.typeMask = opts.typeMask }
-                    "generichide", "ghide" -> opts.generichide = true
-                    "specifichide", "shide" -> opts.specifichide = true
-                    "document", "doc" -> {
-                        if (neg) opts.notTypeMask = opts.notTypeMask or T_DOC
-                        else { opts.typeMask = opts.typeMask or T_DOC; opts.documentOption = true }
-                    }
-                    "popup", "popunder" -> {
-                        if (neg) opts.notTypeMask = opts.notTypeMask or T_POPUP else opts.typeMask = opts.typeMask or T_POPUP
-                    }
-                    "all" -> { opts.typeMask = T_ALL; opts.documentOption = true }
-                    "script" -> applyType(opts, T_SCRIPT, neg)
-                    "image" -> applyType(opts, T_IMAGE, neg)
-                    "stylesheet", "css" -> applyType(opts, T_STYLE, neg)
-                    "font" -> applyType(opts, T_FONT, neg)
-                    "media" -> applyType(opts, T_MEDIA, neg)
-                    "xmlhttprequest", "xhr" -> applyType(opts, T_XHR, neg)
-                    "subdocument", "frame" -> applyType(opts, T_SUB, neg)
-                    "websocket" -> applyType(opts, T_WS, neg)
-                    "ping", "beacon" -> applyType(opts, T_PING, neg)
-                    "other", "object", "object-subrequest", "inline-script", "inline-font", "webrtc", "csp_report" -> applyType(opts, T_OTHER, neg)
-                    "redirect", "empty", "mp4", "nooptext", "noopjs", "noopcss", "noopframe", "noophtml", "noopmp3", "noopmp4", "noopvmap", "noopvast", "noopfont", "noopimage", "noopmedia" -> { }
-                    else -> {
-                        if (!neg) opts.skip = true
-                    }
+    private fun addNetwork(rule: NetworkRule): Boolean {
+        val opts = rule.options
+        val anchor = rule.hostAnchor
+        val page = opts.pageExceptions != 0
+        if (page && anchor == null && unindexedPages >= MAX_UNINDEXED_RULES) return false
+        if (!page || opts.typeMask != 0) {
+            if (anchor != null) hostRules.getOrPut(anchor) { ArrayList(1) }.add(rule)
+            else {
+                val token = longestToken(rule.pattern)
+                if (token != null) tokenRules.getOrPut(token) { ArrayList(1) }.add(rule)
+                else {
+                    if (fallbackRules.size >= MAX_UNINDEXED_RULES ||
+                        (!rule.exception && unindexedBlocks >= MAX_UNINDEXED_RULES * 15 / 16)) return false
+                    if (!rule.exception) unindexedBlocks++
+                    fallbackRules.add(rule)
                 }
             }
         }
-        if (opts.skip) return
-        val key = badKey(raw)
-        if (opts.badfilter || key in badKeys) return
-        val hostAnchor = extractHostAnchor(pattern)
-        val compiledPattern = if (pattern.startsWith("||")) pattern else pattern
-        val rule = NetworkRule(raw, compiledPattern, exception, opts, hostAnchor)
-        if (exception && (opts.elemhide || opts.generichide || opts.specifichide)) {
-            cosmeticExceptions.add(rule)
-            return
+        if (page) {
+            if (anchor == null) unindexedPages++
+            pageExceptions.add(rule)
         }
         networkCount++
-        if (hostAnchor != null) {
-            hostRules.getOrPut(hostAnchor) { ArrayList() }.add(rule)
-            return
-        }
-        val token = longestToken(pattern)
-        if (token != null) tokenRules.getOrPut(token) { ArrayList() }.add(rule)
-        else fallbackRules.add(rule)
+        return true
     }
 
-    private fun applyType(o: RuleOptions, bit: Int, neg: Boolean) {
-        if (neg) o.notTypeMask = o.notTypeMask or bit else o.typeMask = o.typeMask or bit
-    }
-
-    private fun hasUnsupportedModifier(opts: String): Boolean {
-        val parts = opts.split(',')
-        for (p in parts) {
-            var n = p.trim().lowercase()
-            if (n.startsWith("~")) n = n.substring(1)
-            val eq = n.indexOf('=')
-            if (eq >= 0) n = n.substring(0, eq)
-            if (n in setOf(
-                    "replace", "csp", "removeparam", "queryprune", "cookie", "permissions", "urlskip",
-                    "uritransform", "jsonprune", "xmlprune", "header", "ipaddress", "method", "to",
-                    "native", "name", "rewrite", "genericblock"
-                )) return true
-        }
-        return false
-    }
-
-    private fun extractHostAnchor(pattern: String): String? {
-        if (!pattern.startsWith("||")) return null
-        val rest = pattern.substring(2)
-        val sb = StringBuilder()
-        for (c in rest) {
-            if (c.isLetterOrDigit() || c == '.' || c == '-' || c == '_') sb.append(c) else break
-        }
-        // Index by host only if the pattern really ends the host there, not in the middle of a name.
-        val next = rest.getOrNull(sb.length)
-        if (next != null && next !in "^/:?|") return null
-        if (next == null && sb.endsWith(".")) return null
-        var h = sb.toString().lowercase().trim('.')
-        if (h.isEmpty() || '.' !in h) return null
-        if (h.any { !(it.isLetterOrDigit() || it == '.' || it == '-' || it == '_') }) return null
-        if (h.split('.').any { it.isEmpty() || it.startsWith("-") || it.endsWith("-") }) return null
-        return h
-    }
-
-    /**
-     * The index key must be a whole word in every matching URL, so a run of letters that touches
-     * an open end or a "*" of the pattern is not safe ("/adserv" also matches "/adserver").
-     */
+    /** Only a whole word is a safe index key. "/adserv" can also match "/adserver". */
     private fun longestToken(pattern: String): String? {
         val p = pattern.lowercase()
         fun word(c: Char) = c in 'a'..'z' || c in '0'..'9'
@@ -311,9 +374,8 @@ internal class EngineBuilder {
         return best
     }
 
-    fun build(): NetworkEngine = NetworkEngine(
+    fun build() = NetworkEngine(
         hostRules, tokenRules, fallbackRules, genericCosmetic, cosmeticByDomain, entityCosmetic,
-        genericExceptionSelectors, genericScriptlets, scriptletsByDomain, entityScriptlets,
-        cosmeticExceptions, networkCount, cosmeticCount, scriptletCount
+        genericExceptionSelectors, pageExceptions, networkCount, cosmeticCount
     )
 }

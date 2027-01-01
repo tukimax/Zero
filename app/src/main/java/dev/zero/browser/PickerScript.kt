@@ -3,7 +3,7 @@ package dev.zero.browser
 internal val PICKER_JS = """
 (function(){
 try{
- if(window.__zeroPickerOn){return}
+ if(window.__zeroPickerOn){return false}
  var TOKEN=__ZERO_PICKER_TOKEN__;
  window.__zeroPickerOn=true;
  var host=document.createElement('div');
@@ -66,7 +66,7 @@ try{
   overlay.innerHTML='';
   var matches=[];
   if(current&&selector){
-   try{matches=Array.prototype.slice.call(document.querySelectorAll(selector))}catch(e){matches=[]}
+   try{matches=document.querySelectorAll(selector)}catch(e){matches=[]}
   }
   for(var i=0;i<matches.length&&i<250;i++){
    var r=matches[i].getBoundingClientRect();
@@ -94,7 +94,7 @@ try{
   try{var p=e.composedPath?e.composedPath():[];return p.indexOf(host)>=0||e.target===host}catch(x){return false}
  }
  function block(e){
-  if(isPicker(e))return;
+  if(!e.isTrusted||isPicker(e))return;
   e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation();
   pick(e.target);
  }
@@ -103,10 +103,14 @@ try{
  document.addEventListener('mousedown',prevent,true);
  document.addEventListener('drop',prevent,true);
  document.addEventListener('submit',prevent,true);
- function onScroll(){layout()}
+ var frame=0;
+ function onScroll(){
+  if(!frame)frame=requestAnimationFrame(function(){frame=0;layout()});
+ }
  window.addEventListener('scroll',onScroll,true);
  window.addEventListener('resize',onScroll,true);
  function cleanup(){
+  if(frame)cancelAnimationFrame(frame);
   window.removeEventListener('scroll',onScroll,true);
   window.removeEventListener('resize',onScroll,true);
   document.removeEventListener('click',block,true);
@@ -119,6 +123,7 @@ try{
  }
  window.__zeroPickerCancel=function(){cleanup();try{if(window.ZeroPicker)window.ZeroPicker.cancel(TOKEN)}catch(e){}};
  root.addEventListener('click',function(e){
+  if(!e.isTrusted)return;
   var t=e.target;
   var act=t&&t.getAttribute?t.getAttribute('data-act'):null;
   if(!act)return;
@@ -127,9 +132,18 @@ try{
   else if(act==='expand'){expand()}
   else if(act==='shrink'){shrink()}
   else if(act==='cancel'){cleanup();try{if(window.ZeroPicker)window.ZeroPicker.cancel(TOKEN)}catch(x){}}
-  else if(act==='save'){var s=selector;if(!s||s==='body'||s==='html')return;cleanup();try{if(window.ZeroPicker)window.ZeroPicker.save(s,TOKEN)}catch(x){}}
+  else if(act==='save'){
+   var s=selector;if(!s||s==='body'||s==='html')return;
+   if(s.length>500){selEl.textContent='Selector too long. Choose another element.';return}
+   cleanup();try{if(window.ZeroPicker)window.ZeroPicker.save(s,TOKEN)}catch(x){}
+  }
  },true);
  layout();
-}catch(e){}
+ return true;
+}catch(e){
+ try{if(window.__zeroPickerCancel)window.__zeroPickerCancel();else if(host)host.remove()}catch(x){}
+ window.__zeroPickerOn=false;
+ return false;
+}
 })();
 """

@@ -1,5 +1,6 @@
+[Adblock Plus 2.0]
 ! Title: Zero built-in filters
-! Small offline list. Subscribe to uBlock Origin filters / EasyList for full coverage.
+! Small offline list. Enable EasyList for more coverage.
 ||doubleclick.net^
 ||googlesyndication.com^
 ||googleadservices.com^
@@ -47,7 +48,6 @@
 ||fullstory.com^
 ||mouseflow.com^
 ||clarity.ms^
-||adservice.google.com^
 ||pagead2.googlesyndication.com^
 ||ads.youtube.com^
 ||youtube.com/api/stats/ads^

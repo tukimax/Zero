@@ -18,6 +18,9 @@ import com.google.zxing.DecodeHintType
 import com.google.zxing.MultiFormatReader
 import com.google.zxing.PlanarYUVLuminanceSource
 import com.google.zxing.common.HybridBinarizer
+import java.util.concurrent.Executors
+import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.atomic.AtomicBoolean
 
 class QrActivity : Activity(), SurfaceHolder.Callback, Camera.PreviewCallback {
     private lateinit var surface: SurfaceView
@@ -25,7 +28,10 @@ class QrActivity : Activity(), SurfaceHolder.Callback, Camera.PreviewCallback {
     private var previewWidth = 640
     private var previewHeight = 480
     private var lastDecode = 0L
-    private var handled = false
+    @Volatile private var handled = false
+    private var displayOrientation = 0
+    private val decoding = AtomicBoolean(false)
+    private val decodeExecutor = Executors.newSingleThreadExecutor()
     private val reader = MultiFormatReader().apply {
         setHints(mapOf(DecodeHintType.POSSIBLE_FORMATS to listOf(BarcodeFormat.QR_CODE, BarcodeFormat.CODE_128, BarcodeFormat.EAN_13)))
     }
@@ -94,6 +100,7 @@ class QrActivity : Activity(), SurfaceHolder.Callback, Camera.PreviewCallback {
             }
             val result = if (info.facing == Camera.CameraInfo.CAMERA_FACING_FRONT) (360 - (info.orientation + degrees) % 360) % 360
             else (info.orientation - degrees + 360) % 360
+            displayOrientation = result
             cam.setDisplayOrientation(result)
             cam.setPreviewDisplay(holder)
             cam.setPreviewCallback(this)
@@ -120,24 +127,60 @@ class QrActivity : Activity(), SurfaceHolder.Callback, Camera.PreviewCallback {
         if (data == null || handled) return
         val now = System.currentTimeMillis()
         if (now - lastDecode < 250) return
+        // One frame in flight: decode on a background thread so the preview
+        // (and UI) never stalls on ZXing.
+        if (!decoding.compareAndSet(false, true)) return
         lastDecode = now
+        val w = previewWidth; val h = previewHeight
+        val orientation = displayOrientation
+        if (data.size < w * h) { decoding.set(false); return }
+        val frame = data.copyOf(w * h)
+        // onDestroy may already have shut the executor down while this frame was in flight.
         try {
-            val w = previewWidth; val h = previewHeight
-            if (data.size < w * h) return
-            val source = PlanarYUVLuminanceSource(data, w, h, 0, 0, w, h, false)
+            decodeExecutor.execute { decode(frame, w, h, orientation) }
+        } catch (_: RejectedExecutionException) {
+            decoding.set(false)
+        }
+    }
+
+    private fun decode(frame: ByteArray, w: Int, h: Int, orientation: Int) {
+        try {
+            // Sensor frames are landscape; in portrait the buffer is
+            // rotated 90/270 degrees, which breaks 1D barcodes. Rotate
+            // the Y plane so bars are horizontal again (QR is rotation
+            // invariant, 1D readers also accept the reversed direction).
+            val rotated = orientation == 90 || orientation == 270
+            val plane = if (rotated) rotateYPlane(frame, w, h) else frame
+            val pw = if (rotated) h else w
+            val ph = if (rotated) w else h
+            val source = PlanarYUVLuminanceSource(plane, pw, ph, 0, 0, pw, ph, false)
             val bitmap = BinaryBitmap(HybridBinarizer(source))
-            val result = reader.decodeWithState(bitmap)
-            val text = result.text
-            if (!text.isNullOrBlank()) {
+            val text = reader.decodeWithState(bitmap).text
+            if (!text.isNullOrBlank() && !handled) {
                 handled = true
                 runOnUiThread {
                     setResult(RESULT_OK, Intent().putExtra("text", text))
                     finish()
                 }
             }
-        } catch (err: Exception) { ZLog.w("QrActivity", "Error in onPreviewFrame", err) } finally {
-            try { reader.reset() } catch (err: Exception) { ZLog.w("QrActivity", "Error in onPreviewFrame", err) }
+        } catch (_: Exception) {
+            // No code in this frame; keep scanning.
+        } finally {
+            try { reader.reset() } catch (err: Exception) { ZLog.w("QrActivity", "Error resetting reader", err) }
+            decoding.set(false)
         }
+    }
+
+    /** Rotate a packed Y plane 90 degrees clockwise; result is h x w. */
+    private fun rotateYPlane(data: ByteArray, w: Int, h: Int): ByteArray {
+        val out = ByteArray(w * h)
+        for (y in 0 until h) {
+            val row = y * w
+            for (x in 0 until w) {
+                out[x * h + (h - 1 - y)] = data[row + x]
+            }
+        }
+        return out
     }
 
     override fun onResume() {
@@ -146,6 +189,11 @@ class QrActivity : Activity(), SurfaceHolder.Callback, Camera.PreviewCallback {
             val h = surface.holder
             if (h.surface != null && h.surface.isValid) openCamera(h)
         }
+    }
+
+    override fun onDestroy() {
+        decodeExecutor.shutdownNow()
+        super.onDestroy()
     }
 
     override fun onPause() {

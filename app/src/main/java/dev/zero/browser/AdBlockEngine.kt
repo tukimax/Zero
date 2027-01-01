@@ -1,46 +1,87 @@
 package dev.zero.browser
 
-import android.content.Context
-import android.net.Uri
-import android.os.Handler
-import android.os.Looper
-import org.json.JSONArray
-import org.json.JSONObject
-import java.io.File
-import java.net.HttpURLConnection
-import java.net.URL
-import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.atomic.AtomicLong
-
 internal class NetworkEngine(
-    val hostRules: Map<String, List<NetworkRule>>,
-    val tokenRules: Map<String, List<NetworkRule>>,
-    val fallbackRules: List<NetworkRule>,
-    val genericCosmetic: List<CosmeticRule>,
-    val cosmeticByDomain: Map<String, List<CosmeticRule>>,
-    val entityCosmetic: List<CosmeticRule>,
-    val genericExceptionSelectors: Set<String>,
-    val genericScriptlets: List<ScriptletRule>,
-    val scriptletsByDomain: Map<String, List<ScriptletRule>>,
-    val entityScriptlets: List<ScriptletRule>,
-    val cosmeticExceptions: List<NetworkRule>,
+    private val hostRules: Map<String, List<NetworkRule>>,
+    private val tokenRules: Map<String, List<NetworkRule>>,
+    private val fallbackRules: List<NetworkRule>,
+    genericCosmetic: List<CosmeticRule>,
+    private val cosmeticByDomain: Map<String, List<CosmeticRule>>,
+    private val entityCosmetic: List<CosmeticRule>,
+    private val genericExceptionSelectors: Set<String>,
+    pageExceptions: List<NetworkRule>,
     val networkCount: Int,
-    val cosmeticCount: Int,
-    val scriptletCount: Int
+    val cosmeticCount: Int
 ) {
-    private val whitelistCache = ConcurrentHashMap<String, Boolean>()
+    private val pageCache = LinkedHashMap<String, Int>(64, .75f, true)
+    private val cosmeticCache = LinkedHashMap<String, String>(16, .75f, true)
+    private var cssChars = 0
 
-    private fun candidatesFor(url: String, host: String): List<NetworkRule> {
-        val out = ArrayList<NetworkRule>(64)
-        var h = host.lowercase()
+    fun clearCaches() {
+        synchronized(pageCache) { pageCache.clear() }
+        synchronized(cosmeticCache) { cosmeticCache.clear(); cssChars = 0 }
+    }
+
+    private val pageRulesByHost: Map<String, List<NetworkRule>>
+    private val pageRulesFallback: List<NetworkRule>
+
+    // Generic cosmetic selectors that apply unconditionally, and their CSS,
+    // computed once instead of on every page load.
+    private val genericBaseSelectors: Set<String>
+    private val genericBaseCss: String
+    private val genericSize: Int
+    private val genericConditional: List<CosmeticRule>
+
+    init {
+        val byHost = HashMap<String, MutableList<NetworkRule>>()
+        val fallback = ArrayList<NetworkRule>()
+        for (r in pageExceptions) {
+            val anchor = r.hostAnchor
+            if (anchor != null) byHost.getOrPut(anchor) { ArrayList(1) }.add(r) else fallback.add(r)
+        }
+        pageRulesByHost = byHost
+        pageRulesFallback = fallback
+
+        val base = LinkedHashSet<String>()
+        val conditional = ArrayList<CosmeticRule>()
+        for (r in genericCosmetic) {
+            if (!r.exception && r.domains.excludes.isEmpty()) base.add(r.selector)
+            else conditional.add(r)
+        }
+        base.removeAll(genericExceptionSelectors)
+        genericBaseSelectors = base
+        genericConditional = conditional
+        genericSize = base.sumOf { it.length + HIDE.length }
+        genericBaseCss = buildCss(base)
+    }
+
+    private fun buildCss(
+        selectors: Set<String>, base: Set<String> = emptySet(), exceptions: Set<String> = emptySet()
+    ): String {
+        val sb = StringBuilder(minOf((selectors.size + base.size) * 24, MAX_CSS_CHARS))
+        // One rule per selector: an invalid selector then only drops itself.
+        for (selector in selectors) {
+            if (sb.length + selector.length + HIDE.length > MAX_CSS_CHARS) return sb.toString()
+            sb.append(selector).append(HIDE)
+        }
+        for (selector in base) {
+            if (selector in exceptions || selector in selectors) continue
+            if (sb.length + selector.length + HIDE.length > MAX_CSS_CHARS) break
+            sb.append(selector).append(HIDE)
+        }
+        return sb.toString()
+    }
+
+    // A rule belongs to exactly one bucket. Only token buckets can be hit twice.
+    private inline fun candidatesFor(lower: String, host: String, visit: (NetworkRule) -> Unit) {
+        var h = host
         while (h.isNotEmpty()) {
-            hostRules[h]?.let { out.addAll(it) }
+            hostRules[h]?.forEach(visit)
             val i = h.indexOf('.')
             if (i < 0) break
             h = h.substring(i + 1)
         }
         if (tokenRules.isNotEmpty()) {
-            val lower = url.lowercase()
+            var seen: HashSet<String>? = null
             val len = lower.length
             var i = 0
             while (i < len) {
@@ -48,135 +89,126 @@ internal class NetworkEngine(
                 val start = i
                 while (i < len && (lower[i] in 'a'..'z' || lower[i] in '0'..'9')) i++
                 val l = i - start
-                if (l >= 3) tokenRules[lower.substring(start, i)]?.let { out.addAll(it) }
+                if (l < 3) continue
+                val token = lower.substring(start, i)
+                val rules = tokenRules[token] ?: continue
+                if (seen == null) seen = HashSet()
+                if (seen.add(token)) rules.forEach(visit)
             }
         }
-        if (fallbackRules.isNotEmpty()) out.addAll(fallbackRules)
-        return out
+        fallbackRules.forEach(visit)
     }
 
-    fun isPageWhitelisted(pageUrl: String, pageHost: String): Boolean {
-        if (pageUrl.isEmpty() || pageHost.isEmpty()) return false
-        val key = pageHost + "|" + pageUrl
-        whitelistCache[key]?.let { return it }
-        var result = false
-        for (r in candidatesFor(pageUrl, pageHost)) {
-            if (!r.exception || !r.options.documentOption) continue
-            if (r.matches(pageUrl, pageHost, pageHost, ReqType.DOCUMENT)) { result = true; break }
+    /** A page exception is matched against the document URL, never a resource URL. */
+    private fun pageOptions(pageUrl: String, pageHost: String, cache: Boolean): Int {
+        if (pageUrl.isEmpty() || pageHost.isEmpty() || (pageRulesByHost.isEmpty() && pageRulesFallback.isEmpty())) return 0
+        val key = if (cache && pageUrl.length <= 4096) "$pageHost|$pageUrl" else null
+        if (key != null) synchronized(pageCache) { pageCache[key]?.let { return it } }
+        var result = 0
+        val lower = pageUrl.lowercase()
+        fun applyRule(rule: NetworkRule) {
+            val target = if (rule.options.matchCase) pageUrl else lower
+            if (rule.appliesToPage(target, pageHost)) result = result or rule.options.pageExceptions
         }
-        if (whitelistCache.size > 256) whitelistCache.clear()
-        whitelistCache[key] = result
+        var h = pageHost
+        while (h.isNotEmpty()) {
+            pageRulesByHost[h]?.forEach { applyRule(it) }
+            val i = h.indexOf('.')
+            if (i < 0) break
+            h = h.substring(i + 1)
+        }
+        pageRulesFallback.forEach { applyRule(it) }
+        if (key != null) synchronized(pageCache) {
+            pageCache[key] = result
+            if (pageCache.size > 128) pageCache.remove(pageCache.keys.first())
+        }
         return result
     }
 
-    fun match(url: String, host: String, pageUrl: String, pageHost: String, type: ReqType): Boolean {
-        if (pageHost.isNotEmpty() && isPageWhitelisted(pageUrl, pageHost)) return false
-        val candidates = candidatesFor(url, host)
+    fun match(url: String, hostRaw: String, pageUrl: String, pageHostRaw: String, type: ReqType,
+              cache: Boolean = true, popup: Boolean = false): Boolean {
+        val host = normalizeHost(hostRaw)
+        val pageHost = normalizeHost(pageHostRaw)
         var block = false
-        var exception = false
-        var important = false
+        var siteSpecific = false
+        var third: Boolean? = null
         val ph = pageHost.ifEmpty { host }
-        for (r in candidates) {
-            if (!r.matches(url, host, ph, type)) continue
-            if (r.exception) {
-                exception = true
-            } else if (r.options.important) {
-                important = true
-            } else {
-                block = true
+        // Fold the URL once per request, just as the parser folds each pattern
+        // once. Keep the original URL available for $match-case.
+        val lower = url.lowercase()
+        candidatesFor(lower, host) { r ->
+            if (!r.exception && block && (siteSpecific || r.domains.includes.isEmpty())) return@candidatesFor
+            if (third == null && r.options.thirdParty != null) third = NetworkRule.isThirdParty(host, ph)
+            val target = if (r.options.matchCase) url else lower
+            if (!r.matches(target, host, ph, type, popup, third)) return@candidatesFor
+            if (r.exception) return false
+            block = true
+            siteSpecific = r.domains.includes.isNotEmpty()
+        }
+        if (!block) return false
+        val page = pageOptions(pageUrl, pageHost, cache)
+        return (page and ALLOW_DOCUMENT) == 0 && (siteSpecific || (page and ALLOW_GENERIC_BLOCK) == 0)
+    }
+
+    fun cosmetic(pageUrl: String, hostRaw: String, cache: Boolean = true): String {
+        val host = normalizeHost(hostRaw)
+        if (host.isEmpty()) return ""
+        val page = pageOptions(pageUrl, host, cache)
+        if ((page and (ALLOW_DOCUMENT or ALLOW_ELEMENT_HIDE)) != 0) return ""
+        val generichide = (page and ALLOW_GENERIC_HIDE) != 0
+        val cacheKey = "$host|$generichide"
+        if (cache) synchronized(cosmeticCache) { cosmeticCache[cacheKey]?.let { return it } }
+        val result = computeCosmetic(host, generichide)
+        if (cache) synchronized(cosmeticCache) {
+            if (cosmeticCache.put(cacheKey, result) == null) cssChars += result.length
+            while (cosmeticCache.size > 48 || cssChars > MAX_CSS_CHARS * 2) {
+                val oldest = cosmeticCache.values.iterator()
+                cssChars -= oldest.next().length
+                oldest.remove()
             }
         }
-        return important || (block && !exception)
+        return result
     }
 
-    private fun cosmeticFlags(pageUrl: String, pageHost: String): Triple<Boolean, Boolean, Boolean> {
-        var elemhide = false
-        var generichide = false
-        var specifichide = false
-        if (cosmeticExceptions.isEmpty()) return Triple(false, false, false)
-        val ph = pageHost.ifEmpty { return Triple(false, false, false) }
-        val url = pageUrl.ifEmpty { "https://$ph/" }
-        for (r in cosmeticExceptions) {
-            if (!r.matches(url, ph, ph, ReqType.DOCUMENT)) continue
-            if (r.options.elemhide) elemhide = true
-            if (r.options.generichide) generichide = true
-            if (r.options.specifichide) specifichide = true
-        }
-        return Triple(elemhide, generichide, specifichide)
-    }
-
-    fun cosmetic(pageUrl: String, host: String): Pair<String, String> {
-        if (host.isEmpty()) return "" to ""
-        val (elemhide, generichide, specifichide) = cosmeticFlags(pageUrl, host)
-        if (elemhide) return "" to ""
+    private fun computeCosmetic(host: String, generichide: Boolean): String {
         val selectors = LinkedHashSet<String>()
         val exceptions = HashSet<String>()
-        val scriptlets = LinkedHashMap<String, ScriptletRule>()
-        val scriptletExceptions = HashSet<String>()
-
-        if (!generichide) {
-            for (r in genericCosmetic) {
-                if (!r.cond.applies(host)) continue
-                if (r.exception) exceptions.add(r.selector) else selectors.add(r.selector)
-            }
+        fun add(r: CosmeticRule) {
+            if (!r.domains.applies(host)) return
+            if (r.exception) exceptions.add(r.selector) else selectors.add(r.selector)
         }
-        if (!specifichide) {
-            var h = host.lowercase()
-            while (h.isNotEmpty()) {
-                cosmeticByDomain[h]?.forEach { r ->
-                    if (!r.cond.applies(host)) return@forEach
-                    if (r.exception) exceptions.add(r.selector) else selectors.add(r.selector)
-                }
-                val i = h.indexOf('.')
-                if (i < 0) break
-                h = h.substring(i + 1)
-            }
-            entityCosmetic.filter { it.entity && it.cond.applies(host) }.forEach { r ->
-                if (r.exception) exceptions.add(r.selector) else selectors.add(r.selector)
-            }
+        var h = host
+        while (h.isNotEmpty()) {
+            cosmeticByDomain[h]?.forEach { add(it) }
+            val i = h.indexOf('.')
+            if (i < 0) break
+            h = h.substring(i + 1)
         }
+        entityCosmetic.forEach { add(it) }
+        for (r in genericConditional) if (!generichide || r.exception) add(r)
         selectors.removeAll(exceptions)
         selectors.removeAll(genericExceptionSelectors)
 
-        fun addScriptlet(r: ScriptletRule) {
-            val key = r.name + "\u0000" + r.args.joinToString("\u0000")
-            if (r.exception) scriptletExceptions.add(key) else scriptlets[key] = r
-        }
-        if (!generichide) {
-            genericScriptlets.forEach { if (it.cond.applies(host)) addScriptlet(it) }
-        }
-        if (!specifichide) {
-            var h = host.lowercase()
-            while (h.isNotEmpty()) {
-                scriptletsByDomain[h]?.forEach { r -> if (r.cond.applies(host)) addScriptlet(r) }
-                val i = h.indexOf('.')
-                if (i < 0) break
-                h = h.substring(i + 1)
+        if (generichide) return buildCss(selectors)
+        if (exceptions.none { it in genericBaseSelectors }) {
+            if (selectors.isEmpty()) return genericBaseCss
+            if (genericSize + selectors.sumOf { it.length + HIDE.length } <= MAX_CSS_CHARS) {
+                selectors.removeAll(genericBaseSelectors)
+                return if (selectors.isEmpty()) genericBaseCss else buildCss(selectors) + genericBaseCss
             }
-            entityScriptlets.forEach { if (it.cond.applies(host)) addScriptlet(it) }
         }
-        scriptletExceptions.forEach { scriptlets.remove(it) }
+        // A duplicate near the end of a large generic list may fall outside
+        // the CSS budget. Emit the site's own rules first, then fill the rest.
+        return buildCss(selectors, genericBaseSelectors, exceptions)
+    }
 
-        val clean = selectors.filter { s ->
-            s.isNotEmpty() && '\n' !in s &&
-                !s.contains(":has-text(") && !s.contains(":contains(") && !s.contains(":upward(") &&
-                !s.contains(":nth-ancestor(") && !s.contains(":matches-css") && !s.contains(":xpath(") &&
-                !s.contains(":style(") && !s.contains(":remove(") && !s.contains(":watch-attr(") &&
-                !s.contains(":matches-attr(") && !s.contains(":min-text-length(") && !s.contains(":others(") &&
-                !s.contains(":if(") && !s.contains(":if-not(") && !s.contains("+js(")
-        }
-        val css = if (clean.isEmpty()) "" else {
-            val sb = StringBuilder(clean.size * 24)
-            // One rule per selector: an invalid selector then only drops itself.
-            for (selector in clean) sb.append(selector).append("{display:none!important}\n")
-            sb.toString()
-        }
-        val js = buildScriptletJs(scriptlets.values.toList())
-        return css to js
+    private companion object {
+        const val MAX_CSS_CHARS = 1024 * 1024
+        const val HIDE = "{display:none!important}\n"
     }
 }
 
 internal val EMPTY_ENGINE = NetworkEngine(
     emptyMap(), emptyMap(), emptyList(), emptyList(), emptyMap(), emptyList(), emptySet(),
-    emptyList(), emptyMap(), emptyList(), emptyList(), 0, 0, 0
+    emptyList(), 0, 0
 )

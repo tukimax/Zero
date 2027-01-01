@@ -1,17 +1,10 @@
 package dev.zero.browser
 
-import android.app.Activity
 import android.app.AlertDialog
-import android.content.Intent
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
-import android.os.Bundle
-import android.text.*
-import android.text.style.ForegroundColorSpan
-import android.text.style.RelativeSizeSpan
-import android.util.TypedValue
-import android.view.DragEvent
+import android.text.TextUtils
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -19,39 +12,56 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.*
 import java.io.File
-import java.text.DateFormat
-import java.util.Date
 
 internal fun ScreenActivity.buildCustomization(): View {
-    val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; fitsSystemWindows = true; setBackgroundColor(-1) }
+    val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; fitsSystemWindows = true; setBackgroundColor(0xFF212121.toInt()) }
     val headWrap = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
     val head = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
-    head.addView(icon(R.drawable.i_back) { finish() }, dp(44), dp(48))
-    head.addView(label("Customization", 18f).apply { setPadding(0, 0, 0, 0) }, -2, dp(48))
+    head.addView(icon(R.drawable.i_back) { finish() }.apply {
+        setColorFilter(-1)
+    }, dp(44), dp(48))
+    head.addView(label("Customization", 17f).apply {
+        setPadding(0, 0, 0, 0); setTextColor(-1); typeface = Typeface.DEFAULT_BOLD
+    }, -2, dp(48))
     headWrap.addView(head, -1, dp(48))
-    headWrap.addView(View(this).apply { setBackgroundColor(0xFFEEEEEE.toInt()) }, -1, dp(1))
     root.addView(headWrap)
     val preview = WebView(this).apply {
         setBackgroundColor(-1)
         settings.javaScriptEnabled = false
+        settings.allowFileAccess = false
+        settings.allowContentAccess = false
+        settings.blockNetworkLoads = true
         webViewClient = object : WebViewClient() {
             private val loader = zeroAssetLoader()
             override fun shouldInterceptRequest(view: WebView?, request: android.webkit.WebResourceRequest?): android.webkit.WebResourceResponse? {
                 val u = request?.url?.toString() ?: return null
-                return loader.shouldInterceptRequest(Uri.parse(u))
+                return loader.shouldInterceptRequest(Uri.parse(u)) ?: android.webkit.WebResourceResponse(
+                    "text/plain", "utf-8", "".byteInputStream())
+            }
+            override fun onRenderProcessGone(view: WebView, detail: android.webkit.RenderProcessGoneDetail): Boolean {
+                if (customPreview === view) customPreview = null
+                (view.parent as? ViewGroup)?.removeView(view)
+                view.destroy()
+                return true
             }
         }
     }
     customPreview = preview
     val card = FrameLayout(this).apply {
-        background = round(-1, 20)
-        setPadding(dp(2), dp(2), dp(2), dp(2))
+        background = round(-1, 24)
+        clipToOutline = true
         addView(preview, FrameLayout.LayoutParams(-1, -1))
     }
-    root.addView(card, LinearLayout.LayoutParams(-1, 0, 1f).apply { setMargins(dp(10), dp(6), dp(10), dp(6)) })
-    val panel = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(0, dp(3), 0, 0) }
+    root.addView(card, LinearLayout.LayoutParams(-1, 0, 1f).apply { setMargins(dp(12), dp(4), dp(12), dp(10)) })
+    val panel = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL; setPadding(0, dp(6), 0, 0)
+        background = GradientDrawable().apply {
+            setColor(0xFFF4F4F4.toInt())
+            cornerRadii = floatArrayOf(dp(20).toFloat(), dp(20).toFloat(), dp(20).toFloat(), dp(20).toFloat(), 0f, 0f, 0f, 0f)
+        }
+    }
     customPanel = panel
-    root.addView(panel, -1, dp(224))
+    root.addView(panel, -1, dp(168))
     refreshCustomPreview()
     showCustomTab("Logo")
     return root
@@ -59,9 +69,12 @@ internal fun ScreenActivity.buildCustomization(): View {
 
 internal fun ScreenActivity.refreshCustomPreview() {
     val p = customPreview ?: return
-    try {
-        p.loadDataWithBaseURL(HOME_URL, HomePage.buildHtml(this, false), "text/html", "utf-8", null)
-    } catch (err: Exception) { ZLog.w("ScreenActivity", "Error in refreshCustomPreview", err) }
+    val generation = ++previewGeneration
+    previewRequest?.cancel(true)
+    previewRequest = onIo(work = { HomePage.buildHtml(applicationContext, false) }) { html ->
+        if (customPreview === p && generation == previewGeneration)
+            p.loadDataWithBaseURL(HOME_URL, html, "text/html", "utf-8", null)
+    }
 }
 
 internal fun ScreenActivity.showCustomTab(tab: String) {
@@ -71,10 +84,8 @@ internal fun ScreenActivity.showCustomTab(tab: String) {
     val optionsRow = LinearLayout(this).apply {
         orientation = LinearLayout.HORIZONTAL; setPadding(dp(8), dp(4), dp(8), dp(4))
     }
-    data class Opt(val name: String, val value: String, val edit: () -> Unit)
-
     fun chooseOpt(title: String, key: String, def: String, values: Array<String>, onSet: ((String) -> Unit)? = null) {
-        val cur = store.getString(key, def) ?: def
+        val cur = store.prefString(key, def)
         optionsRow.addView(optionCard(title, cur) {
             AlertDialog.Builder(this).setTitle(title)
                 .setSingleChoiceItems(values, values.indexOf(cur).coerceAtLeast(0)) { d, i ->
@@ -85,7 +96,7 @@ internal fun ScreenActivity.showCustomTab(tab: String) {
         })
     }
     fun chooseInt(title: String, key: String, def: Int, values: IntArray, suffix: String) {
-        val cur = store.getInt(key, def)
+        val cur = store.prefInt(key, def)
         val labels = values.map { "$it$suffix" }.toTypedArray()
         optionsRow.addView(optionCard(title, "${cur}$suffix") {
             AlertDialog.Builder(this).setTitle(title)
@@ -109,38 +120,67 @@ internal fun ScreenActivity.showCustomTab(tab: String) {
             chooseOpt("Bar style", "search_style", "Rectangle", arrayOf("Rectangle", "Pill"))
         }
         "Background" -> {
-            val color = store.getString("bg_color", "#FFFFFF") ?: "#FFFFFF"
-            optionsRow.addView(optionCard("Color", color) {
-                val names = arrayOf("White", "Black", "Blue", "Green", "Purple", "Custom hex…")
-                val colors = arrayOf("#FFFFFF", "#000000", "#2F5BEA", "#2E7D32", "#6A1B9A", "")
-                AlertDialog.Builder(this).setTitle("Background color")
-                    .setSingleChoiceItems(names, -1) { d, i ->
-                        d.dismiss()
-                        if (i == 5) {
-                            val input = EditText(this).apply { hint = "#RRGGBB"; setText(color) }
-                            AlertDialog.Builder(this).setTitle("Background color").setView(input)
-                                .setPositiveButton("OK") { _, _ ->
-                                    val v = input.text.toString().trim()
-                                    if (Regex("^#[0-9a-fA-F]{6}$").matches(v)) {
-                                        store.edit().putString("bg_color", v).apply(); changed = true; refreshCustomPreview(); showCustomTab(customTab)
-                                    }
-                                }.setNegativeButton("Cancel", null).show()
+            val color = store.prefString("bg_color", "#FFFFFF")
+            val bgImg = store.prefString("bg_image", "")
+            val palette = listOf(
+                "#FFFFFF", "#2F6BFF", "#263238", "#8D6E63", "#D2691E", "#E8C39E",
+                "#B03030", "#E8912D", "#E9C46A", "#A8C686", "#4DB6AC", "#5B7DB1",
+                "#7E57C2", "#BA68C8", "#C9A227", "#90A4AE", "#6D4C41", "#C62828",
+                "#E5989B", "#F2B705", "#556B2F", "#D2B48C", "#4A4E69", "#000000"
+            )
+            fun circle(bg: GradientDrawable, selected: Boolean, click: () -> Unit): View {
+                val wrap = FrameLayout(this).apply {
+                    setPadding(dp(3), dp(3), dp(3), dp(3))
+                    if (selected) background = GradientDrawable().apply {
+                        shape = GradientDrawable.OVAL
+                        setStroke(dp(2), 0xFF999999.toInt())
+                    }
+                    setOnClickListener { click() }
+                }
+                wrap.addView(View(this).apply { background = bg }, dp(46), dp(46))
+                return wrap
+            }
+            optionsRow.addView(circle(GradientDrawable().apply {
+                shape = GradientDrawable.OVAL; setColor(android.graphics.Color.parseColor(palette[0]))
+                setStroke(dp(1), 0xFFCCCCCC.toInt())
+            }, bgImg.isEmpty() && color.equals(palette[0], true)) {
+                clearBackgroundImage(palette[0])
+                changed = true; refreshCustomPreview(); showCustomTab(customTab)
+            })
+            // Image picker circle, second like the reference.
+            val imgWrap = FrameLayout(this).apply {
+                setPadding(dp(3), dp(3), dp(3), dp(3))
+                if (bgImg.isNotEmpty()) background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL; setStroke(dp(2), 0xFF999999.toInt())
+                }
+                setOnClickListener {
+                    val choices = if (bgImg.isEmpty()) arrayOf("Choose image") else arrayOf("Choose image", "Remove image")
+                    AlertDialog.Builder(this@showCustomTab).setTitle("Background image").setItems(choices) { _, i ->
+                        if (i == 1) {
+                            clearBackgroundImage()
+                            changed = true; refreshCustomPreview(); showCustomTab(customTab)
                         } else {
-                            store.edit().putString("bg_color", colors[i]).apply(); changed = true; refreshCustomPreview(); showCustomTab(customTab)
+                            pickDocument(17, "image/*")
                         }
                     }.show()
-            })
-            val bgImg = store.getString("bg_image", "") ?: ""
-            optionsRow.addView(optionCard("Image", bgImg.ifEmpty { "None" }) {
-                val choices = if (bgImg.isEmpty()) arrayOf("Choose image") else arrayOf("Choose image", "Remove image")
-                AlertDialog.Builder(this).setTitle("Background image").setItems(choices) { _, i ->
-                    if (i == 1) {
-                        store.edit().putString("bg_image", "").apply(); changed = true; refreshCustomPreview(); showCustomTab(customTab)
-                    } else {
-                        startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("image/*"), 17)
-                    }
-                }.show()
-            })
+                }
+            }
+            imgWrap.addView(ImageView(this).apply {
+                setImageResource(R.drawable.i_image)
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL; setColor(-1); setStroke(dp(1), 0xFF333333.toInt())
+                }
+                setPadding(dp(12), dp(12), dp(12), dp(12))
+            }, dp(46), dp(46))
+            optionsRow.addView(imgWrap)
+            for (hex in palette.drop(1)) {
+                optionsRow.addView(circle(GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL; setColor(android.graphics.Color.parseColor(hex))
+                }, bgImg.isEmpty() && color.equals(hex, true)) {
+                    clearBackgroundImage(hex)
+                    changed = true; refreshCustomPreview(); showCustomTab(customTab)
+                })
+            }
         }
         "Favorites" -> {
             chooseInt("Width", "fav_width", 48, intArrayOf(32, 48, 64), "px")
@@ -152,13 +192,13 @@ internal fun ScreenActivity.showCustomTab(tab: String) {
         "Advanced" -> {
             chooseOpt("Search location", "search_location", "Address bar", arrayOf("Address bar", "Homepage"))
             chooseOpt("Bar effect", "bar_effect", "Transparent", arrayOf("Transparent", "Solid", "Blur"))
-            optionsRow.addView(optionCard("Search part", if (store.getBoolean("search_show", true)) "Show" else "Hide") {
-                val now = !store.getBoolean("search_show", true)
+            optionsRow.addView(optionCard("Search part", if (store.prefBool("search_show", true)) "Show" else "Hide") {
+                val now = !store.prefBool("search_show", true)
                 store.edit().putBoolean("search_show", now).apply(); changed = true; refreshCustomPreview(); showCustomTab(customTab)
             })
             optionsRow.addView(optionCard("Custom CSS", "Edit") {
                 val input = EditText(this).apply {
-                    setText(store.getString("custom_css", "") ?: "")
+                    setText(store.prefString("custom_css", ""))
                     gravity = Gravity.TOP or Gravity.START; typeface = Typeface.MONOSPACE; minLines = 4
                 }
                 AlertDialog.Builder(this).setTitle("Custom CSS").setView(input)
@@ -166,9 +206,19 @@ internal fun ScreenActivity.showCustomTab(tab: String) {
                         store.edit().putString("custom_css", input.text.toString()).apply(); changed = true; refreshCustomPreview()
                     }.setNegativeButton("Cancel", null).show()
             })
-            optionsRow.addView(optionCard("Clear icons", "Reset") {
+            optionsRow.addView(optionCard("Clear icons", "") {
                 AlertDialog.Builder(this).setTitle("Clear icons")
-                    .setMessage("Reset homepage customization and remove all favorite icons from the homepage?")
+                    .setMessage("Remove all custom favorite icons and cached site icons?")
+                    .setPositiveButton("Clear") { _, _ ->
+                        onIo(BrowserIo.writes, work = { applicationContext.clearWebsiteIcons(includeFavorites = true) },
+                            failed = { Toast.makeText(this, "Some icons could not be cleared", Toast.LENGTH_SHORT).show() }) {
+                            changed = true; refreshCustomPreview(); showCustomTab(customTab)
+                        }
+                    }.setNegativeButton("Cancel", null).show()
+            })
+            optionsRow.addView(optionCard("Reset", "") {
+                AlertDialog.Builder(this).setTitle("Reset")
+                    .setMessage("Reset homepage customization to defaults?")
                     .setPositiveButton("Reset") { _, _ ->
                         resetHomeCustomization()
                         changed = true; refreshCustomPreview(); showCustomTab(customTab)
@@ -177,7 +227,7 @@ internal fun ScreenActivity.showCustomTab(tab: String) {
         }
     }
     val scroll = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(optionsRow) }
-    panel.addView(scroll, -1, dp(142))
+    panel.addView(scroll, -1, dp(112))
     val tabRow = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
     listOf("Logo", "Search bar", "Background", "Favorites", "Advanced").forEach { t ->
         tabRow.addView(label(t, 13f).apply {
@@ -192,11 +242,31 @@ internal fun ScreenActivity.showCustomTab(tab: String) {
 internal fun ScreenActivity.optionCard(title: String, value: String, click: () -> Unit): View {
     val v = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL
-        setPadding(dp(8), dp(6), dp(8), dp(6))
-        minimumWidth = dp(76)
+        setPadding(dp(8), dp(10), dp(8), dp(6))
+        minimumWidth = dp(78)
         setOnClickListener { click() }
     }
-    v.addView(label(title, 11f).apply { gravity = Gravity.CENTER; setTextColor(0xFF444444.toInt()); setPadding(0, 0, 0, 0) }, -2, -2)
+    val iconRes = when (title) {
+        "Logo" -> R.drawable.i_home
+        "Width" -> R.drawable.i_expand
+        "Height" -> R.drawable.i_textsize
+        "Corner radius" -> R.drawable.i_rotate
+        "Opacity", "Border opacity" -> R.drawable.i_layers
+        "Border width", "Bar style" -> R.drawable.i_menu
+        "Icon style" -> R.drawable.i_star
+        "Icon color" -> R.drawable.i_palette
+        "Search location" -> R.drawable.i_search
+        "Bar effect" -> R.drawable.i_eye
+        "Search part" -> R.drawable.i_apps
+        "Custom CSS" -> R.drawable.i_code
+        "Clear icons" -> R.drawable.i_trash
+        "Reset" -> R.drawable.i_reload
+        else -> R.drawable.i_sliders
+    }
+    v.addView(ImageView(this).apply {
+        setImageResource(iconRes); scaleType = ImageView.ScaleType.CENTER
+    }, dp(30), dp(30))
+    v.addView(label(title, 11.5f).apply { gravity = Gravity.CENTER; setTextColor(0xFF333333.toInt()); setPadding(0, dp(6), 0, 0) }, -2, -2)
     v.addView(label(value, 11f).apply {
         gravity = Gravity.CENTER; setTextColor(0xFF222222.toInt()); setPadding(0, dp(3), 0, 0)
         maxLines = 1; ellipsize = TextUtils.TruncateAt.END
@@ -205,15 +275,23 @@ internal fun ScreenActivity.optionCard(title: String, value: String, click: () -
 }
 
 internal fun ScreenActivity.resetHomeCustomization() {
+    clearBackgroundImage()
     val ed = store.edit()
     listOf("logo_type", "logo_width", "logo_height", "logo_radius", "search_radius", "search_opacity",
         "search_border_width", "search_border_opacity", "search_style", "bg_color", "bg_image",
         "fav_width", "fav_height", "fav_radius", "fav_style", "fav_color", "search_location",
         "bar_effect", "search_show", "custom_css").forEach { ed.remove(it) }
     ed.apply()
-    val db = Db(this)
-    try {
-        db.list("b", limit = 100000, fav = true).forEach { db.favorite(it.id, false) }
-    } finally { db.close() }
+}
+
+private fun ScreenActivity.clearBackgroundImage(color: String? = null) {
+    val old = store.prefString("bg_image", "")
+    val edit = store.edit().remove("bg_image")
+    if (color != null) edit.putString("bg_color", color)
+    edit.apply()
+    if (old.startsWith("home_bg") && old == File(old).name) {
+        val app = applicationContext
+        BrowserIo.writes.execute { File(app.userFilesDir(), old).delete() }
+    }
 }
 

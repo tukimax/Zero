@@ -4,14 +4,11 @@ import android.app.Activity
 import android.app.AlertDialog
 import android.content.Intent
 import android.graphics.Typeface
-import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Bundle
 import android.text.*
 import android.text.style.ForegroundColorSpan
 import android.text.style.RelativeSizeSpan
-import android.util.TypedValue
-import android.view.DragEvent
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -19,30 +16,125 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.*
 import java.io.File
-import java.text.DateFormat
-import java.util.Date
 
 val engines = linkedMapOf(
+    "Baidu" to "https://www.baidu.com/s?wd=",
     "Google" to "https://www.google.com/search?q=",
-    "DuckDuckGo" to "https://duckduckgo.com/?q=",
-    "Bing" to "https://www.bing.com/search?q="
+    "Bing" to "https://www.bing.com/search?q=",
+    "Metaso" to "https://metaso.cn/?q=",
+    "Sogou" to "https://www.sogou.com/web?query=",
+    "Toutiao" to "https://so.toutiao.com/search?keyword=",
+    "ShenMa" to "https://m.sm.cn/s?q=",
+    "360 Search" to "https://www.so.com/s?q=",
+    "DuckDuckGo" to "https://duckduckgo.com/?q="
 )
+
+/** Search engines shown in the search toolbar, in user order. */
+fun android.content.Context.toolbarEngines(): List<String> {
+    val saved = zeroPrefs.prefString("toolbar_order", "").split(",").filter { it in engines }.distinct()
+    return saved + engines.keys.filter { it !in saved }
+}
+
+fun android.content.Context.enabledToolbarEngines(): List<String> {
+    val raw = zeroPrefs.prefString("toolbar_engines", "")
+    val enabled = if (!zeroPrefs.contains("toolbar_engines")) engines.keys - "DuckDuckGo" else raw.split(",").filter { it in engines }.toSet()
+    return toolbarEngines().filter { it in enabled }
+}
+
+val engineShortcuts = mapOf(
+    "Baidu" to "bd", "Google" to "gg", "Bing" to "bn", "Metaso" to "mt",
+    "Sogou" to "sg", "Toutiao" to "tt", "ShenMa" to "sm", "360 Search" to "qh",
+    "DuckDuckGo" to "dd"
+)
+
+/** The query may replace one %s placeholder or follow an existing prefix.
+ *  Changing the search term must never change the destination origin. */
+internal fun validEngineUrl(template: String): Boolean {
+    if (template.length !in 1..4096 || template.indexOf("%s") != template.lastIndexOf("%s")) return false
+    fun sample(word: String) = siteUri(if ("%s" in template) template.replace("%s", word) else template + word, true)
+    val first = sample("zero") ?: return false
+    return sample("search")?.sameWebOrigin(first) == true
+}
+
+internal fun engineUrl(template: String, query: String): String {
+    val encoded = Uri.encode(query)
+    return if ("%s" in template) template.replace("%s", encoded) else template + encoded
+}
+
+// Parsed on every address-bar keystroke, so the result is keyed on the stored text.
+private var customEngineCache: Pair<String, Map<String, Pair<String, String>>>? = null
+
+/** User-added search engines: name -> (URL template, shortcut). */
+fun android.content.Context.customEngines(): Map<String, Pair<String, String>> {
+    val raw = zeroPrefs.prefString("custom_engines", "[]")
+    customEngineCache?.takeIf { it.first == raw }?.let { return it.second }
+    val out = linkedMapOf<String, Pair<String, String>>()
+    try {
+        val arr = org.json.JSONArray(raw)
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val name = o.optString("name").trim()
+            val url = o.optString("url")
+            if (name.length !in 1..128 || name in engines || !validEngineUrl(url)) continue
+            out[name] = url to o.optString("shortcut", "").take(16)
+        }
+    } catch (_: Exception) {}
+    customEngineCache = raw to out
+    return out
+}
+
+fun android.content.Context.allEngines(): Map<String, String> =
+    engines + customEngines().mapValues { it.value.first }
+
+fun android.content.Context.allShortcuts(): Map<String, String> {
+    val out = engineShortcuts.entries.associate { it.value to it.key }.toMutableMap()
+    customEngines().forEach { (name, v) -> if (v.second.isNotBlank() && v.second !in out) out[v.second] = name }
+    return out
+}
+
+val suggestionSources = listOf("Favorites", "Bookmarks", "Open tabs", "History", "Search engine", "Search history")
+
+fun android.content.Context.enabledSuggestionSources(): Set<String> {
+    val p = zeroPrefs
+    val selected = if (p.contains("suggest_sources")) {
+        p.prefString("suggest_sources", "").split(",").filter { it in suggestionSources }.toSet()
+    } else suggestionSources.dropLast(1).toSet()
+    return if (p.contains("suggest_sources") && p.prefBool("suggest_on", true)) selected else selected - "Search engine"
+}
 
 class ScreenActivity : Activity() {
     internal val store by lazy { zeroPrefs }
     internal lateinit var list: LinearLayout
     internal var title0 = "Settings"
     internal var changed = false
+    internal var resultDelivered = false
     internal var currentHost = ""
     internal var search: EditText? = null
-    internal var exportMask = booleanArrayOf(true, true, true, true)
+    internal var exportMask = booleanArrayOf(true, true, false, true)
+    internal var screenGeneration = 0
+    internal var previewRequest: java.util.concurrent.Future<*>? = null
+    internal var previewGeneration = 0
     internal var customPreview: WebView? = null
     internal var customTab = "Logo"
     internal var customPanel: LinearLayout? = null
+    internal var customFilterInput: EditText? = null
+    internal var saveNewEngine: (() -> Unit)? = null
+    internal var netLogFilter = "All"
+    internal var netLogSearch = ""
 
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
+        changed = state?.getBoolean("changed") == true
+        state?.getBooleanArray("exportMask")?.takeIf { it.size == 4 }?.let { exportMask = it }
         title0 = intent.getStringExtra("title") ?: "Settings"
+        val displayTitle = if (title0.startsWith("Site setting: "))
+            when (title0.removePrefix("Site setting: ")) {
+                "textZoom" -> "Text size"
+                "userAgent" -> "User-agent"
+                else -> siteSettingDefs.firstOrNull { it.key == title0.removePrefix("Site setting: ") }?.label ?: title0
+            }
+        else if (title0.startsWith("Select action:")) "Select action"
+        else title0
         currentHost = intent.getStringExtra("host") ?: ""
         if (title0 == "Customization") {
             setContentView(buildCustomization())
@@ -57,11 +149,51 @@ class ScreenActivity : Activity() {
         val headWrap = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         val head = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
         head.addView(icon(R.drawable.i_arrow) { finish() }, dp(48), dp(48))
-        head.addView(label(title0, 16f).apply { setPadding(dp(4), 0, 0, 0); typeface = Typeface.DEFAULT_BOLD }, -2, dp(48))
+        head.addView(label(displayTitle, 16f).apply { setPadding(dp(4), 0, 0, 0); typeface = Typeface.DEFAULT_BOLD }, -2, dp(48))
         head.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
         when (title0) {
             "User-agent" -> head.addView(icon(R.drawable.i_plus) { addUserAgentDialog() }, dp(44), dp(48))
+            "Search engine" -> head.addView(icon(R.drawable.i_plus) { open("New search engine") }, dp(44), dp(48))
+            "New search engine" -> head.addView(label("SAVE", 13f).apply {
+                setTextColor(TEXT); setPadding(dp(4), 0, dp(14), 0)
+                setOnClickListener { saveNewEngine?.invoke() }
+            }, -2, dp(48))
+            "All sites" -> head.addView(icon(R.drawable.i_plus) { addSiteDialog { host -> open("Site: $host") } }, dp(44), dp(48))
             "Font" -> head.addView(icon(R.drawable.i_plus) { pickFont() }, dp(44), dp(48))
+            "Custom filters" -> {
+                head.addView(icon(R.drawable.i_help) {
+                    AlertDialog.Builder(this).setTitle("Custom filters")
+                        .setMessage("Use Adblock Plus syntax, one rule per line. Start comments with !.\n\n" +
+                            "Block a host:\n||ads.example.com^\n\n" +
+                            "Block third-party scripts:\n||ads.example.com^\$script,third-party\n\n" +
+                            "Allow a script on one site:\n@@||ads.example.com/app.js\$script,domain=example.org\n\n" +
+                            "Hide an element:\nexample.org##.ad-banner\n\n" +
+                            "Allow a hidden element:\nexample.org#@#.ad-banner\n\n" +
+                            "“Mark as ad” saves rules here. Unsupported rules are skipped.")
+                        .setPositiveButton("OK", null).show()
+                }, dp(44), dp(48))
+                head.addView(label("SAVE", 13f).apply {
+                    setTextColor(TEXT); setPadding(dp(4), 0, dp(14), 0)
+                    setOnClickListener {
+                        customFilterInput?.let {
+                            val saved = AdBlock.saveCustomFilters(this@ScreenActivity, it.text.toString())
+                            if (saved) changed = true
+                            Toast.makeText(this@ScreenActivity, if (saved) "Custom filters saved" else "Filter limit reached", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                }, -2, dp(48))
+            }
+            "Network log" -> {
+                head.addView(icon(R.drawable.i_search) {
+                    val input = EditText(this).apply {
+                        hint = "Filter by URL"; setText(netLogSearch); setSingleLine()
+                    }
+                    AlertDialog.Builder(this).setTitle("Search").setView(input)
+                        .setPositiveButton("OK") { _, _ -> netLogSearch = input.text.toString().trim(); renderScreen() }
+                        .setNegativeButton("Cancel", null).show()
+                }, dp(44), dp(48))
+                head.addView(icon(R.drawable.i_reload) { renderScreen() }, dp(44), dp(48))
+            }
             "Filter subscriptions" -> {
                 head.addView(icon(R.drawable.i_plus) { addSubscriptionDialog() }, dp(40), dp(48))
                 head.addView(label("UPDATE", 13f).apply {
@@ -71,7 +203,7 @@ class ScreenActivity : Activity() {
             }
             "Customize menu" -> head.addView(label("RESET", 13f).apply {
                 setTextColor(0xFFC0392B.toInt()); setPadding(dp(8), 0, dp(12), 0); setOnClickListener {
-                    store.edit().remove("menu").apply(); changed = true; renderScreen()
+                    store.edit().remove("menu").remove("menu_added").apply(); changed = true; renderScreen()
                 }
             }, -2, dp(48))
             "Customize context menu" -> head.addView(label("RESET", 13f).apply {
@@ -103,8 +235,35 @@ class ScreenActivity : Activity() {
     }
 
     override fun finish() {
-        if (changed) setResult(RESULT_OK)
+        // Never overwrite a result that already carries data (e.g. open_url).
+        if (changed && !resultDelivered) setResult(RESULT_OK)
         super.finish()
+    }
+
+    internal fun finishWithResult(data: Intent) {
+        resultDelivered = true
+        setResult(RESULT_OK, data)
+        finish()
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putBooleanArray("exportMask", exportMask)
+        outState.putBoolean("changed", changed)
+    }
+
+    override fun onDestroy() {
+        previewRequest?.cancel(true)
+        try {
+            customPreview?.let { preview ->
+                (preview.parent as? ViewGroup)?.removeView(preview)
+                preview.stopLoading()
+                preview.webViewClient = WebViewClient()
+                preview.destroy()
+            }
+        } catch (err: Exception) { ZLog.w("ScreenActivity", "Error in onDestroy", err) }
+        customPreview = null
+        super.onDestroy()
     }
 
     internal fun open(name: String) {
@@ -148,7 +307,7 @@ class ScreenActivity : Activity() {
 
     internal fun toggleRow(name: String, sub: String? = null, key: String, def: Boolean, onChange: ((Boolean) -> Unit)? = null) {
         val on = store.prefBool(key, def)
-        addRow(name, sub, end = if (on) R.drawable.i_on else R.drawable.i_off) {
+        addRow(name, sub, end = if (on) R.drawable.i_select_on else R.drawable.i_select_off) {
             val now = !store.prefBool(key, def)
             store.edit().putBoolean(key, now).apply()
             changed = true
@@ -168,12 +327,16 @@ class ScreenActivity : Activity() {
     }
 
     internal fun renderScreen() {
+        screenGeneration++
         list.removeAllViews()
         when (title0) {
             "Settings" -> settingsHome()
             "General" -> generalScreen()
             "User-agent" -> userAgentScreen()
             "Search settings" -> searchSettingsScreen()
+            "Search engine" -> searchEngineScreen()
+            "New search engine" -> newSearchEngineScreen()
+            "Search toolbar" -> searchToolbarScreen()
             "Privacy" -> privacyScreen()
             "Advanced" -> advancedScreen()
             "Night mode" -> nightScreen()
@@ -185,16 +348,21 @@ class ScreenActivity : Activity() {
             "Custom filters" -> customFiltersScreen()
             "Filter subscriptions" -> subscriptionsScreen()
             "Site configuration" -> siteConfigScreen()
+            "All sites" -> allSitesScreen()
             "Password manager" -> passwordManagerScreen()
             "Passwords" -> passwordsScreen()
             "Never save sites" -> neverSaveScreen()
             "Font" -> fontScreen()
             "Gestures" -> gesturesScreen()
+            "Video player gestures" -> videoGesturesScreen()
+            "Keyboard shortcuts" -> keyboardShortcutsScreen()
             "Scripts" -> scriptsScreen()
             "Resource sniffer" -> snifferScreen()
             "Network log" -> networkLogScreen()
             else -> when {
+                title0.startsWith("Site setting: ") -> siteSettingScreen(title0.removePrefix("Site setting: "))
                 title0.startsWith("Site: ") -> siteEditorScreen(title0.removePrefix("Site: ").ifEmpty { null })
+                title0.startsWith("Select action:") -> selectActionScreen(title0.removePrefix("Select action:"))
                 else -> {
                     note("This screen is not available.")
                 }
@@ -226,18 +394,18 @@ class ScreenActivity : Activity() {
         }
         val index = listOf(
             "Search engine" to "Search settings", "Search suggestions" to "Search settings", "Search toolbar" to "Search settings",
-            "Search engine" to "Search settings", "User-agent" to "User-agent", "Clear data" to "General",
+            "User-agent" to "User-agent", "Clear data" to "General",
             "Ad blocking" to "Ad blocking", "Site configuration" to "Site configuration", "Password manager" to "Password manager",
             "Night mode" to "Night mode", "Night filter" to "Night mode", "Force dark" to "Night mode",
             "Reader mode" to "Reader mode", "Toolbar settings" to "Toolbar settings", "Customize menu" to "Customize menu",
             "Customize context menu" to "Customize context menu", "Language" to "General", "Homepage" to "General",
             "Orientation" to "General", "Download location" to "General", "Download manager" to "General",
-            "External video player" to "General", "Clear data on exit" to "General", "Font" to "Font",
+            "Video player gestures" to "Video player gestures", "Clear data on exit" to "General", "Font" to "Font",
             "Gestures" to "Gestures", "Import/export bookmarks" to "General", "Import data" to "General",
             "Export data" to "General", "Restore tabs on startup" to "General", "Show toast to undo closing tab" to "General",
             "Set as default browser" to "General", "Do not track" to "Privacy", "Disable WebRTC" to "Privacy",
             "Do not sell or share data" to "Privacy", "Force zoom" to "Advanced", "Show sniffer button" to "Advanced",
-            "Enable webpage debugging" to "Advanced", "Disable Custom Tabs" to "Advanced", "Ignore SSL certificate warnings" to "Advanced",
+            "Disable Custom Tabs" to "Advanced", "Ignore SSL certificate warnings" to "Advanced",
             "Custom filters" to "Custom filters", "Filter subscriptions" to "Filter subscriptions", "Scripts" to "Scripts"
         )
         var shown = 0
@@ -258,16 +426,6 @@ class ScreenActivity : Activity() {
         Triple("#000000", "#FFFFFF", "Black")
     )
 
-    // ------------------------------------------------------------------ Ad blocking
-
-    // ------------------------------------------------------------------ Passwords
-
-    // ------------------------------------------------------------------ Font + gestures + scripts
-
-    // ------------------------------------------------------------------ Monitor screens
-
-    // ------------------------------------------------------------------ Customization
-
     // ------------------------------------------------------------------ Pickers / results
 
     override fun onActivityResult(requestCode: Int, result: Int, data: Intent?) {
@@ -276,6 +434,7 @@ class ScreenActivity : Activity() {
             if (result == RESULT_OK) {
                 val openUrl = data?.getStringExtra("open_url")
                 if (openUrl != null) {
+                    resultDelivered = true
                     setResult(RESULT_OK, data)
                     finish()
                     return
@@ -285,80 +444,126 @@ class ScreenActivity : Activity() {
             renderScreen()
             return
         }
-        if (result != RESULT_OK) return
+        if (result != RESULT_OK || requestCode !in 10..18) return
         val uri = data?.data ?: return
+        val granted = if (requestCode == 18) isExternalContent(uri)
+            else hasDocumentGrant(uri, write = requestCode == 10 || requestCode == 13 || requestCode == 14)
+        if (!granted) {
+            Toast.makeText(this, "Unsupported file location", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val mask = exportMask.copyOf()
+        // File I/O (backup/bookmarks/CSV/font/background) off the main thread.
+        val executor = if (requestCode == 12 || requestCode == 13) BrowserIo.vault else BrowserIo.writes
+        executor.execute {
+            var toast: String? = null
+            var longToast = false
+            var refresh = false
+            var markChanged = false
+            var refreshPreview = false
+            try {
+                when (requestCode) {
+                    10 -> {
+                        exportDocument(uri) { Backup.exportJson(this, mask[0], mask[1], mask[2], mask[3], it) }
+                        toast = "Data exported"
+                    }
+                    11 -> {
+                        val text = documentInput(uri).use { it.readTextLimited() }
+                        val ok = Backup.importJson(this, text)
+                        markChanged = ok; refresh = ok
+                        toast = if (ok) "Data imported" else "Invalid backup file"
+                    }
+                    12 -> {
+                        val text = documentInput(uri).use { it.readTextLimited(CSV_LIMIT) }
+                        val n = PasswordVault.importCsv(this, text)
+                        markChanged = n > 0; refresh = n > 0
+                        toast = if (n < 0) "Unable to update password vault" else "Imported $n passwords"
+                    }
+                    13 -> {
+                        exportDocument(uri, CSV_LIMIT) { PasswordVault.exportCsv(this, it) }
+                        toast = "Passwords exported. Delete the file after use."
+                        longToast = true
+                    }
+                    14 -> {
+                        exportDocument(uri) { BookmarkHtml.export(this, it) }
+                        toast = "Bookmarks exported"
+                    }
+                    15 -> {
+                        val text = documentInput(uri).use { it.readTextLimited() }
+                        val n = BookmarkHtml.import(this, text)
+                        markChanged = true; refresh = true
+                        toast = "Imported $n bookmarks"
+                    }
+                    16 -> {
+                        val name = uri.lastPathSegment?.substringAfterLast('/') ?: "font"
+                        val ext = if (name.endsWith(".otf", true)) "otf" else "ttf"
+                        val file = File(userFilesDir(), "font_" + System.currentTimeMillis() + "." + ext)
+                        importAsset(uri, file, image = false)
+                        val list = customFonts().toMutableList()
+                        list.add(name to file.name)
+                        saveCustomFonts(list)
+                        store.edit().putString("font", "custom:${file.name}").apply()
+                        markChanged = true; refresh = true
+                        toast = "Font added"
+                    }
+                    17 -> {
+                        val dir = userFilesDir()
+                        val mime = contentResolver.getType(uri) ?: ""
+                        val path = uri.lastPathSegment ?: ""
+                        val ext = when {
+                            mime.contains("png") || path.endsWith(".png", true) -> "png"
+                            mime.contains("webp") || path.endsWith(".webp", true) -> "webp"
+                            mime.contains("gif") || path.endsWith(".gif", true) -> "gif"
+                            else -> "jpg"
+                        }
+                        val old = store.prefString("bg_image", "")
+                        val file = File(dir, "home_bg_${System.nanoTime()}.$ext")
+                        importAsset(uri, file, image = true)
+                        if (old.startsWith("home_bg") && old == File(old).name && old != file.name) {
+                            try { File(dir, old).delete() } catch (err: Exception) { ZLog.w("ScreenActivity", "Error in onActivityResult", err) }
+                        }
+                        store.edit().putString("bg_image", file.name).apply()
+                        markChanged = true; refreshPreview = true
+                    }
+                    18 -> {
+                        Downloads.selectLocation(this, uri.toString())
+                        markChanged = true; refresh = true
+                    }
+                }
+            } catch (_: ExportLimitException) {
+                toast = if (requestCode == 13) "Too many passwords or CSV exceeds 4 MiB"
+                    else "Too many entries or file exceeds 16 MiB"
+                longToast = true
+            } catch (e: Exception) {
+                toast = "Unable to read or write file"
+            }
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                if (markChanged) changed = true
+                toast?.let { Toast.makeText(this, it, if (longToast) Toast.LENGTH_LONG else Toast.LENGTH_SHORT).show() }
+                if (refreshPreview) refreshCustomPreview()
+                if (refresh && title0 != "Customization") renderScreen()
+            }
+        }
+    }
+
+    private fun importAsset(uri: Uri, file: File, image: Boolean) {
         try {
-            when (requestCode) {
-                10 -> {
-                    contentResolver.openOutputStream(uri)!!.bufferedWriter(Charsets.UTF_8).use {
-                        it.write(Backup.exportJson(this, exportMask[0], exportMask[1], exportMask[2], exportMask[3]))
-                    }
-                    Toast.makeText(this, "Data exported", Toast.LENGTH_SHORT).show()
-                }
-                11 -> {
-                    val text = contentResolver.openInputStream(uri)!!.bufferedReader(Charsets.UTF_8).use { it.readText() }
-                    val ok = Backup.importJson(this, text)
-                    changed = true
-                    Toast.makeText(this, if (ok) "Data imported" else "Invalid backup file", Toast.LENGTH_SHORT).show()
-                    AdBlock.rebuildAsync(this)
-                    renderScreen()
-                }
-                12 -> {
-                    val text = contentResolver.openInputStream(uri)!!.bufferedReader(Charsets.UTF_8).use { it.readText() }
-                    val n = PasswordVault.importCsv(this, text)
-                    changed = true
-                    Toast.makeText(this, "Imported $n passwords", Toast.LENGTH_SHORT).show()
-                    renderScreen()
-                }
-                13 -> {
-                    contentResolver.openOutputStream(uri)!!.bufferedWriter(Charsets.UTF_8).use { it.write(PasswordVault.exportCsv(this)) }
-                    Toast.makeText(this, "Passwords exported. Delete the file after use.", Toast.LENGTH_LONG).show()
-                }
-                14 -> {
-                    contentResolver.openOutputStream(uri)!!.bufferedWriter(Charsets.UTF_8).use { it.write(BookmarkHtml.export(this)) }
-                    Toast.makeText(this, "Bookmarks exported", Toast.LENGTH_SHORT).show()
-                }
-                15 -> {
-                    val text = contentResolver.openInputStream(uri)!!.bufferedReader(Charsets.UTF_8).use { it.readText() }
-                    val n = BookmarkHtml.import(this, text)
-                    changed = true
-                    Toast.makeText(this, "Imported $n bookmarks", Toast.LENGTH_SHORT).show()
-                    renderScreen()
-                }
-                16 -> {
-                    val name = uri.lastPathSegment?.substringAfterLast('/') ?: "font"
-                    val ext = if (name.endsWith(".otf", true)) "otf" else "ttf"
-                    val file = File(userFilesDir(), "font_" + System.currentTimeMillis() + "." + ext)
-                    contentResolver.openInputStream(uri)!!.use { input -> file.outputStream().use { input.copyTo(it) } }
-                    val list = customFonts().toMutableList()
-                    list.add(name to file.name)
-                    saveCustomFonts(list)
-                    store.edit().putString("font", "custom:${file.name}").apply()
-                    changed = true
-                    Toast.makeText(this, "Font added", Toast.LENGTH_SHORT).show()
-                    renderScreen()
-                }
-                17 -> {
-                    val dir = userFilesDir()
-                    val mime = contentResolver.getType(uri) ?: ""
-                    val path = uri.lastPathSegment ?: ""
-                    val ext = when {
-                        mime.contains("png") || path.endsWith(".png", true) -> "png"
-                        mime.contains("webp") || path.endsWith(".webp", true) -> "webp"
-                        mime.contains("gif") || path.endsWith(".gif", true) -> "gif"
-                        else -> "jpg"
-                    }
-                    val old = store.getString("bg_image", "") ?: ""
-                    if (old.isNotEmpty() && old.startsWith("home_bg")) try { File(dir, old).delete() } catch (err: Exception) { ZLog.w("ScreenActivity", "Error in onActivityResult", err) }
-                    val file = File(dir, "home_bg.$ext")
-                    contentResolver.openInputStream(uri)!!.use { input -> file.outputStream().use { input.copyTo(it) } }
-                    store.edit().putString("bg_image", file.name).apply()
-                    changed = true
-                    refreshCustomPreview()
-                }
+            documentInput(uri).use { input ->
+                file.outputStream().use { input.copyLimitedTo(it, IMPORT_LIMIT) }
+            }
+            if (image) {
+                val info = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                android.graphics.BitmapFactory.decodeFile(file.path, info)
+                require(info.outWidth in 1..8192 && info.outHeight in 1..8192 &&
+                    info.outWidth.toLong() * info.outHeight <= 20_000_000L)
+            } else {
+                val signature = java.io.DataInputStream(file.inputStream()).use { it.readInt() }
+                require(signature == 0x00010000 || signature == 0x4f54544f || signature == 0x74746366)
             }
         } catch (e: Exception) {
-            Toast.makeText(this, "Unable to read or write file", Toast.LENGTH_SHORT).show()
+            file.delete()
+            throw e
         }
     }
 }

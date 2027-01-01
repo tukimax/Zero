@@ -1,12 +1,8 @@
 package dev.zero.browser
 
 import android.Manifest
-import android.app.Activity
 import android.app.AlertDialog
-import android.app.Dialog
 import android.app.DownloadManager
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -14,159 +10,269 @@ import android.content.pm.ShortcutInfo
 import android.content.pm.ShortcutManager
 import android.content.res.ColorStateList
 import android.graphics.Bitmap
-import android.graphics.Color
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.Rect
 import android.graphics.Typeface
-import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.Icon
 import android.net.Uri
-import android.net.http.SslError
-import android.os.*
-import android.print.PrintAttributes
-import android.print.PrintManager
-import android.provider.Settings
+import android.os.Build
+import android.os.Bundle
+import android.os.Environment
 import android.speech.tts.TextToSpeech
 import android.text.Editable
 import android.text.InputType
-import android.text.TextUtils
 import android.text.TextWatcher
 import android.view.*
-import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
-import android.webkit.*
+import android.webkit.CookieManager
+import android.webkit.URLUtil
+import android.webkit.WebView
 import android.widget.*
-import androidx.webkit.ProfileStore
-import androidx.webkit.ScriptHandler
-import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewCompat
-import androidx.webkit.WebViewFeature
 import org.json.JSONObject
 import java.io.File
-import java.net.URLEncoder
 import java.util.Locale
 import java.util.UUID
 
-internal fun MainActivity.download(url: String, agent: String, disposition: String?, mime: String?, referer: String? = null, forceBuiltin: Boolean = false) {
-    if (!url.startsWith("http")) { toast("This download type is not supported"); return }
-    if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
-        try { requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 7) } catch (err: Exception) { ZLog.w("MainActivity", "Error in download", err) }
+internal fun MainActivity.download(url: String, agent: String, disposition: String?, mime: String?, referer: String? = null,
+    forceBuiltin: Boolean = false, source: WebView? = null, size: Long = -1) {
+    val target = source ?: web
+    val tab = liveTab(target) ?: return
+    if (!canPrompt(target, tab.navigation) || tab.failedNavigation) return
+    val address = siteUri(url) ?: run { toast("This download type is not supported"); return }
+    val folder = Downloads.location(this)
+    val builtin = forceBuiltin || tab.incognito || Downloads.isContentPath(folder) || prefs.prefInt("dlmanager", 0) == 0
+    confirmDownload(address.toString(), agent, disposition, mime, referer, target, size, builtin, folder)
+}
+
+private fun MainActivity.systemDownload(uri: Uri, name: String, agent: String, mime: String?, folder: String) {
+    // System DownloadManager persists request headers and controls redirects.
+    // It gets only a public URL and a non-sensitive user agent.
+    onIo(BrowserIo.writes, work = {
+        val req = DownloadManager.Request(uri)
+            .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+        if (!mime.isNullOrBlank() && mime.length <= 256 && mime.all { it.code in 32..126 }) req.setMimeType(mime)
+        if (agent.length in 1..4096 && agent.all { it.code in 32..126 }) req.addRequestHeader("User-Agent", agent)
+        if (folder == Downloads.APP_DIR) req.setDestinationInExternalFilesDir(this, Environment.DIRECTORY_DOWNLOADS, name)
+        else req.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS,
+            if (folder == "Download/Zero") "Zero/$name" else name)
+        check((getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager).enqueue(req) >= 0)
+    }, failed = { toast("Unable to start download") }) { toast("Downloading $name") }
+}
+
+private fun MainActivity.confirmDownload(
+    url: String, agent: String, disposition: String?, mime: String?,
+    referer: String?, source: WebView, size: Long, builtin: Boolean, folder: String
+) {
+    val tab = liveTab(source) ?: return
+    val navigation = tab.navigation
+    val guessed = Downloads.sanitizeName(try { URLUtil.guessFileName(url, disposition?.take(4096), mime) }
+        catch (_: RuntimeException) { "download" })
+    val box = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL; setPadding(dp(22), dp(4), dp(22), dp(2))
     }
-    val builtin = forceBuiltin || prefs.getInt("dlmanager", 0) == 0
-    if (builtin) {
-        val cookie = try { cookieManagerFor(web).getCookie(url) } catch (_: Exception) { null }
-        Downloads.enqueue(this, url, null, mime, agent, cookie, referer)
-        toast("Download started")
-        return
+    val nameInput = EditText(this).apply {
+        setText(guessed); setSingleLine(); textSize = 14.5f
+        background = null; setPadding(0, dp(8), 0, dp(8))
     }
-    if (Build.VERSION.SDK_INT < 29 && checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED) {
-        requestPermissions(arrayOf(Manifest.permission.WRITE_EXTERNAL_STORAGE), 2)
-        toast("Grant storage permission, then download again")
-        return
+    box.addView(nameInput, -1, -2)
+    box.addView(View(this).apply { setBackgroundColor(0xFFDDDDDD.toInt()) }, -1, dp(1))
+    val sizeLabel = label(if (size > 0) "File size: ${fmtDownloadSize(size)}" else "File size: unknown", 12.5f).apply {
+        setTextColor(0xFF888888.toInt()); setPadding(0, dp(10), 0, dp(4))
     }
-    val name = URLUtil.guessFileName(url, disposition, mime)
-    val req = DownloadManager.Request(Uri.parse(url))
-        .addRequestHeader("User-Agent", agent)
-        .setMimeType(mime)
-        .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
-        .setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, name)
-    try { cookieManagerFor(web).getCookie(url)?.let { req.addRequestHeader("Cookie", it) } } catch (err: Exception) { ZLog.w("MainActivity", "Error in download", err) }
-    referer?.takeIf { it.isNotEmpty() }?.let { req.addRequestHeader("Referer", it) }
-    (getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager).enqueue(req)
-    toast("Downloading $name")
+    box.addView(sizeLabel)
+    val uri = siteUri(url) ?: return
+    val host = uri.webHost ?: return
+    box.addView(label("From: ${uri.scheme}://${uri.authority}", 13f))
+    if (tab.incognito) box.addView(label("The file and its name will remain in Downloads. The private link expires when Incognito closes.", 13f))
+    val builder = AlertDialog.Builder(this)
+        .setTitle("Would you like to download this file?")
+        .setView(box)
+        .setNeutralButton("Copy link") { _, _ ->
+            if (pageVisible && isCurrent(source, navigation)) copyText(url, "Link copied", sensitive = tab.incognito)
+        }
+    val dialog = showWebPrompt(source, builder, "OK", "Cancel") { accepted ->
+        if (!accepted) return@showWebPrompt
+        val name = Downloads.sanitizeName(nameInput.text.toString().trim().ifEmpty { guessed })
+        if (!builtin) {
+            systemDownload(uri, name, agent, mime, folder)
+            return@showWebPrompt
+        }
+        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            try { requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 7) } catch (_: RuntimeException) {}
+        }
+        val allowCookies = !tab.localPage && !(source as ZeroWebView).noCookies && uri.scheme == "https" &&
+            SiteConfig.effective(this, host).cookies &&
+            SiteConfig.effective(this, tab.lastHost).cookies &&
+            (siteUri(tab.pageUrl)?.sameWebOrigin(uri) == true ||
+                (!tab.incognito && !prefs.prefBool("site_cookies_3p", false)))
+        val manager = if (allowCookies) try { cookieManagerFor(source) } catch (_: Exception) { null } else null
+        val session = if (tab.incognito) Downloads.privateSession else null
+        onIo(BrowserIo.writes, work = {
+            Downloads.enqueue(applicationContext, url, name, mime, agent, manager, referer, session)
+        }, failed = { toast("Unable to start download. Check the download folder.") }) { showStartingDownload() }
+    } ?: return
+    dialog.window?.setBackgroundDrawable(round(-1, 24))
+    dialog.getButton(AlertDialog.BUTTON_NEUTRAL)?.setTextColor(ACCENT)
+    dialog.getButton(AlertDialog.BUTTON_NEGATIVE)?.setTextColor(ACCENT)
+    dialog.getButton(AlertDialog.BUTTON_POSITIVE)?.setTextColor(ACCENT)
+}
+
+internal fun fmtDownloadSize(bytes: Long): String {
+    if (bytes <= 0) return "0 B"
+    val units = arrayOf("B", "KB", "MB", "GB", "TB")
+    var v = bytes.toDouble(); var i = 0
+    while (v >= 1024 && i < units.lastIndex) { v /= 1024; i++ }
+    return if (i == 0) "$bytes B" else String.format("%.1f %s", v, units[i])
+}
+
+internal fun MainActivity.showStartingDownload() {
+    val pill = LinearLayout(this).apply {
+        orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+        background = round(0xFF3A3A3A.toInt(), 28)
+        setPadding(dp(18), dp(12), dp(18), dp(12))
+        elevation = dp(6).toFloat()
+    }
+    pill.addView(ImageView(this).apply {
+        setImageResource(R.drawable.i_download)
+        imageTintList = ColorStateList.valueOf(-1)
+    }, dp(22), dp(22))
+    pill.addView(label("Starting download...", 13.5f).apply {
+        setTextColor(-1); setPadding(dp(12), 0, dp(18), 0)
+    })
+    pill.addView(label("VIEW", 13.5f).apply {
+        setTextColor(0xFF7FA8FF.toInt()); typeface = Typeface.DEFAULT_BOLD
+        setOnClickListener {
+            (pill.parent as? ViewGroup)?.removeView(pill)
+            startActivity(Intent(this@showStartingDownload, DownloadsActivity::class.java))
+        }
+    })
+    val lp = FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {
+        bottomMargin = dp(26)
+    }
+    holder.addView(pill, lp)
+    pill.bringToFront()
+    pill.postDelayed({ (pill.parent as? ViewGroup)?.removeView(pill) }, 5000)
 }
 
 internal fun MainActivity.cookieManagerFor(w: WebView): CookieManager {
-    if (state(w).incognito && state(w).profileSupported) {
-        try { return WebViewCompat.getProfile(w).cookieManager ?: CookieManager.getInstance() } catch (err: Throwable) { ZLog.w("MainActivity", "Error in cookieManagerFor", err) }
-    }
-    return CookieManager.getInstance()
+    val tab = checkNotNull(liveTab(w))
+    return if (tab.incognito || (w as ZeroWebView).noCookies) WebViewCompat.getProfile(w).cookieManager
+        else CookieManager.getInstance()
 }
 
 internal fun MainActivity.toggleNightFilter() {
     val now = !prefs.prefBool("night_filter", false)
     prefs.edit().putBoolean("night_filter", now).apply()
     applyChromeColors()
-    if (state(web).page) injectPageTools(web, web.url ?: "")
+    if (state(web).page) {
+        injectPageTools(web, web.url ?: "")
+    }
     toast(if (now) "Night filter on" else "Night filter off")
 }
 
 internal fun MainActivity.toggleDesktop() {
     val st = state(web)
-    if (!st.page) return
+    if (!st.page || st.localPage) return
     val host = currentHost()
     if (host.isEmpty()) return
-    val now = !SiteConfig.effective(this, host).desktop
-    SiteConfig.set(this, host, "desktop", now)
+    val now = !(st.localDesktop ?: SiteConfig.effective(this, host).desktop)
+    if (st.incognito) st.localDesktop = now else SiteConfig.set(this, host, "desktop", now)
     applySiteSettings(web, host)
     refreshDocumentScripts(web)
-    web.reload()
+    reloadPage()
     toast(if (now) "Desktop site enabled" else "Desktop site disabled")
 }
 
 internal fun MainActivity.toggleImages() {
     val host = currentHost().ifEmpty { null }
-    val now = !SiteConfig.effective(this, host).images
-    SiteConfig.set(this, host, "images", now)
+    val tab = state(web)
+    val now = !(tab.localImages ?: SiteConfig.effective(this, host).images)
+    if (tab.incognito) tab.localImages = now else SiteConfig.set(this, host, "images", now)
     applySiteSettings(web, host ?: "")
-    if (state(web).page) web.reload()
+    if (tab.page) reloadPage()
     toast(if (now) "Images allowed" else "Images blocked")
 }
 
 internal fun MainActivity.textSizeDialog() {
     val labels = TEXT_SIZES.map { "$it%" }.toTypedArray()
-    val current = SiteConfig.effective(this, currentHost().ifEmpty { null }).textZoom
+    val tab = state(web)
+    val current = tab.localZoom ?: SiteConfig.effective(this, currentHost().ifEmpty { null }).textZoom
     val idx = TEXT_SIZES.indexOf(current).let { if (it < 0) TEXT_SIZES.indexOf(100) else it }
-    AlertDialog.Builder(this).setTitle("Text size")
+    val dialog = AlertDialog.Builder(this).setTitle("Text size")
         .setSingleChoiceItems(labels, idx) { d, i ->
             d.dismiss()
             val v = TEXT_SIZES[i]
-            prefs.edit().putInt("textsize", v).apply()
+            if (tab.view !== web) return@setSingleChoiceItems
             val host = currentHost()
-            if (host.isNotEmpty()) SiteConfig.set(this, host, "textZoom", v)
+            if (tab.incognito) tab.localZoom = v
+            else if (host.isNotEmpty()) SiteConfig.set(this, host, "textZoom", v)
+            else prefs.edit().putInt("textsize", v).apply()
             applySiteSettings(web, host)
             toast("Text size ${v}%")
-        }.show()
+        }.create()
+    showTabDialog(web, dialog)
 }
 
 internal fun MainActivity.findInPage() {
     if (!state(web).page) return
-    val box = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(dp(16), dp(8), dp(16), 0) }
-    val input = EditText(this).apply { hint = "Find in page"; setSingleLine(); textSize = 14f; setPadding(dp(6), 0, dp(6), 0) }
-    val status = TextView(this).apply { textSize = 11.5f; setTextColor(MUTED); setPadding(dp(6), 0, 0, 0) }
-    box.addView(input, LinearLayout.LayoutParams(0, dp(42), 1f))
-    box.addView(status, -2, -2)
-    var query = ""
-    web.setFindListener { active, total, _ -> status.text = if (total == 0) "0/0" else "${active + 1}/$total" }
-    val dialog = AlertDialog.Builder(this).setTitle("Find in page").setView(box)
-        .setPositiveButton("Next") { _, _ -> if (query.isNotEmpty()) web.findNext(true) }
-        .setNeutralButton("Previous") { _, _ -> if (query.isNotEmpty()) web.findNext(false) }
-        .setNegativeButton("Close") { _, _ -> }
-        .setOnDismissListener {
-            web.clearMatches()
-            try { web.setFindListener { _, _, _ -> } } catch (err: Exception) { ZLog.w("MainActivity", "Error in findInPage", err) }
-        }.create()
-    dialog.setOnShowListener {
-        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener { if (query.isNotEmpty()) web.findNext(true) }
-        dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener { if (query.isNotEmpty()) web.findNext(false) }
-        dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setOnClickListener { dialog.dismiss() }
-        input.requestFocus()
-        val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
-        imm.showSoftInput(input, InputMethodManager.SHOW_IMPLICIT)
+    hideFindBar()
+    val target = web
+    val bar = LinearLayout(this).apply {
+        orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+        background = round(0xE6FFFFFF.toInt(), 18); elevation = dp(8).toFloat()
+        setPadding(dp(14), dp(6), dp(6), dp(6))
     }
-    dialog.show()
+    val input = EditText(this).apply {
+        hint = "Find in page"; setSingleLine(); textSize = 15f
+        background = null; setPadding(0, 0, dp(6), 0)
+    }
+    val status = TextView(this).apply { textSize = 13f; setTextColor(MUTED); setPadding(dp(4), 0, dp(4), 0) }
+    bar.addView(input, LinearLayout.LayoutParams(0, dp(44), 1f))
+    bar.addView(status, -2, -2)
+    bar.addView(icon(R.drawable.i_up) { target.findNext(false) }, dp(44), dp(44))
+    bar.addView(icon(R.drawable.i_down) { target.findNext(true) }, dp(44), dp(44))
+    bar.addView(icon(R.drawable.i_close) { hideFindBar() }, dp(44), dp(44))
+    findBar = bar
+    findOwner = target
+    syncBars()
+    // Via: rounded translucent bar floating over the page bottom.
+    holder.addView(bar, FrameLayout.LayoutParams(-1, -2).apply {
+        gravity = Gravity.BOTTOM
+        setMargins(dp(8), 0, dp(8), dp(8))
+    })
+    var query = ""
+    target.setFindListener { active, total, _ ->
+        status.text = if (query.isEmpty()) "" else if (total == 0) "0/0" else "${active + 1}/$total"
+    }
     input.addTextChangedListener(object : TextWatcher {
         override fun afterTextChanged(s: Editable) {
             query = s.toString()
-            if (query.isEmpty()) { web.clearMatches(); status.text = "" } else web.findAllAsync(query)
+            if (query.isEmpty()) { target.clearMatches(); status.text = "" } else target.findAllAsync(query)
         }
         override fun beforeTextChanged(s: CharSequence, a: Int, b: Int, c: Int) {}
         override fun onTextChanged(s: CharSequence, a: Int, b: Int, c: Int) {}
     })
+    input.setOnEditorActionListener { _, _, _ -> if (query.isNotEmpty()) target.findNext(true); true }
+    input.requestFocus()
+    val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
+    imm.showSoftInput(input, InputMethodManager.SHOW_IMPLICIT)
+}
+
+internal fun MainActivity.hideFindBar() {
+    val bar = findBar ?: return
+    findBar = null
+    syncBars()
+    (bar.parent as? ViewGroup)?.removeView(bar)
+    findOwner?.takeIf { liveTab(it) != null }?.let { it.clearMatches(); it.setFindListener(null) }
+    findOwner = null
 }
 
 internal fun MainActivity.toggleFullscreen() {
     fullscreen = !fullscreen
-    header.visibility = if (fullscreen) View.GONE else View.VISIBLE
-    footer.visibility = if (fullscreen) View.GONE else View.VISIBLE
+    toolbarsHidden = false
+    syncBars()
     if (fullscreen) {
         @Suppress("DEPRECATION")
         window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_FULLSCREEN or
@@ -178,119 +284,208 @@ internal fun MainActivity.toggleFullscreen() {
         applyToolbarLayout()
     }
     holder.requestApplyInsets()
+    updateSearchToolbar(null)
     updateFloatingButton()
     updateSnifferButton()
 }
 
-internal fun MainActivity.printPage() {
-    if (!state(web).page) return
-    try {
-        val pm = getSystemService(Context.PRINT_SERVICE) as PrintManager
-        pm.print("Zero", web.createPrintDocumentAdapter("Zero"), PrintAttributes.Builder().build())
-    } catch (_: Exception) { toast("Unable to print this page") }
-}
-
-internal fun MainActivity.translate() {
-    if (!state(web).page) return
-    val url = web.url ?: return
-    val langs = listOf("English" to "en", "Indonesian" to "id", "Arabic" to "ar", "Chinese (Simplified)" to "zh-CN",
-        "Japanese" to "ja", "Korean" to "ko", "Spanish" to "es", "French" to "fr", "German" to "de",
-        "Hindi" to "hi", "Portuguese" to "pt", "Russian" to "ru")
-    val names = langs.map { it.first }.toTypedArray()
-    AlertDialog.Builder(this).setTitle("Translate to")
-        .setSingleChoiceItems(names, 0) { d, i ->
-            d.dismiss()
-            val code = langs[i].second
-            newTab("https://translate.google.com/translate?sl=auto&tl=$code&u=" + Uri.encode(url))
-        }.show()
-}
-
 internal fun MainActivity.viewSource() {
-    if (!state(web).page) return
-    web.evaluateJavascript("(function(){try{return document.documentElement.outerHTML}catch(e){return ''}})()") { result ->
-        val html = parseJsString(result)
-        if (html.isNullOrEmpty()) { toast("Unable to read page source"); return@evaluateJavascript }
-        val tv = TextView(this).apply {
-            setText(html); textSize = 12f; typeface = Typeface.MONOSPACE
-            setTextIsSelectable(true)
-            setPadding(dp(14), dp(12), dp(14), dp(12))
-            setHorizontallyScrolling(true)
+    val target = web
+    val tab = state(target)
+    val navigation = tab.navigation
+    val url = target.url ?: return
+    fetchDocument(target, 1_500_000, truncate = true) { parts, total ->
+        onIo(work = {
+            PageSnapshot(url, sourceHtml(url, parts.joinToString(""), total).toByteArray(), source = true)
+        }) { snapshot ->
+            if (!isCurrent(target, navigation) || target.url != url) return@onIo
+            val source = TabState(tab.incognito).apply { this.snapshot = snapshot; page = true }
+            val view = createWeb(source, (target as ZeroWebView).noCookies) ?: return@onIo
+            tabs.add(source)
+            if (selectTab(source)) loadSnapshot(view, snapshot)
+            else { tabs.remove(source); disposeWeb(source) }
         }
-        val scroll = ScrollView(this, null)
-        val hscroll = HorizontalScrollView(this)
-        hscroll.addView(tv)
-        scroll.addView(hscroll)
-        AlertDialog.Builder(this).setTitle("View source")
-            .setView(scroll)
-            .setPositiveButton("Copy") { _, _ -> copyText(html, "Source copied") }
-            .setNegativeButton("Close", null)
-            .show()
     }
+}
+
+/** Bound the result of every WebView IPC call. Never combine parts from different pages. */
+private fun MainActivity.fetchDocument(
+    target: WebView, limit: Int, truncate: Boolean, ready: (List<String>, Int) -> Unit
+) {
+    val tab = liveTab(target) ?: return
+    val url = target.url ?: return
+    val navigation = tab.navigation
+    if (!tab.page || tab.localPage || tab.failedNavigation || !target.settings.javaScriptEnabled ||
+        tab.pageUrl != url || siteUri(url) == null) { toast("Page source is unavailable"); return }
+    val key = "__zeroSrc" + UUID.randomUUID().toString().replace("-", "")
+    fun valid() = isCurrent(target, navigation) && target.url == url
+    fun release() {
+        if (liveTab(target) === tab && tab.navigation == navigation) target.evaluateJavascript("delete window.$key", null)
+    }
+    target.evaluateJavascript(
+        "(function(){try{var s=document.documentElement.outerHTML;window.$key=s.slice(0,$limit);return s.length}catch(e){return -1}})()"
+    ) length@{ lenResult ->
+        if (!valid()) { release(); return@length }
+        val total = lenResult?.toIntOrNull() ?: -1
+        if (total <= 0 || (!truncate && total > limit)) {
+            release()
+            toast(if (total > limit) "Page is too large to save" else "Unable to read page source")
+            return@length
+        }
+        val cap = minOf(total, limit)
+        val parts = ArrayList<String>()
+        fun fetchSlice(from: Int) {
+            if (from >= cap) {
+                release()
+                ready(parts, total)
+                return
+            }
+            val to = minOf(from + 65536, cap)
+            target.evaluateJavascript(
+                "(function(){try{return window.$key.slice($from,$to)}catch(e){return ''}})()"
+            ) { part ->
+                if (!valid()) { release(); return@evaluateJavascript }
+                val piece = parseJsString(part)
+                if (piece == null || piece.length != to - from) {
+                    release(); toast("Unable to read page source"); return@evaluateJavascript
+                }
+                parts.add(piece)
+                fetchSlice(to)
+            }
+        }
+        fetchSlice(0)
+    }
+}
+
+private fun MainActivity.sourceHtml(url: String, html: String, total: Int): String {
+    val escaped = html.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+    val truncated = if (total > html.length) "<div class=note>Truncated: showing ${html.length} of $total characters</div>" else ""
+    val lines = if (html.count { it == '\n' } <= 20000) escaped.lineSequence().mapIndexed { i, line ->
+        "<span class=ln>${i + 1}</span>$line"
+    }.joinToString("\n") else escaped
+    return """<!doctype html><html><head><meta charset=utf-8>
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
+<meta name=viewport content="width=device-width,initial-scale=1">
+<title>view-source:${escapeHtml(url)}</title>
+<style>
+body{margin:0;font-family:monospace;font-size:12px;background:#fff;color:#222}
+.bar{position:sticky;top:0;background:#f0f0f0;padding:6px 8px;font-family:sans-serif;font-size:13px;border-bottom:1px solid #ddd}
+pre{margin:0;padding:8px 8px 8px 52px;white-space:pre-wrap;word-break:break-all;position:relative}
+#wrap:not(:checked)~pre{white-space:pre;word-break:normal}
+.ln{position:absolute;left:0;width:42px;text-align:right;color:#999;user-select:none}
+.note{padding:8px;color:#888;font-family:sans-serif}
+</style></head><body>
+<input type=checkbox id=wrap checked><label for=wrap>Line wrap</label>
+$truncated<pre id=src>$lines</pre>
+</body></html>"""
 }
 
 internal fun MainActivity.selectPageText() {
     if (!state(web).page) return
-    web.evaluateJavascript("(function(){try{return (document.body&&document.body.innerText||'').trim()}catch(e){return ''}})()") { result ->
-        val text = parseJsString(result)
-        if (text.isNullOrBlank()) { toast("No text found"); return@evaluateJavascript }
+    val target = web
+    val navigation = state(target).navigation
+    fun display(text: String?) {
+        if (!pageVisible || !isCurrent(target, navigation)) return
+        if (text.isNullOrBlank() || text.length > 100000) { toast("No text found"); return }
         val tv = TextView(this).apply {
             setText(text); textSize = 15f; setTextIsSelectable(true)
             setLineSpacing(0f, 1.25f); setPadding(dp(18), dp(14), dp(18), dp(14))
         }
         val scroll = ScrollView(this).apply { addView(tv) }
-        AlertDialog.Builder(this).setTitle("Select text").setView(scroll)
-            .setPositiveButton("Copy all") { _, _ -> copyText(text, "Text copied") }
-            .setNeutralButton("Share") { _, _ -> shareText(text) }
-            .setNegativeButton("Close", null).show()
+        val dialog = AlertDialog.Builder(this).setTitle("Select text").setView(scroll)
+            .setPositiveButton("Copy all") { _, _ -> if (isCurrent(target, navigation)) copyText(text, "Text copied") }
+            .setNeutralButton("Share") { _, _ -> if (isCurrent(target, navigation)) shareText(text) }
+            .setNegativeButton("Close", null).create()
+        showTabDialog(target, dialog)
     }
+    val reader = state(target).readerText
+    if (reader != null) display(reader)
+    else target.evaluateJavascript("(function(){try{return (document.body&&document.body.innerText||'').trim().slice(0,100000)}catch(e){return ''}})()") { display(parseJsString(it)) }
 }
 
 internal fun MainActivity.showPageImages(highlight: String? = null) {
     if (!state(web).page) return
-    web.evaluateJavascript("(function(){try{var out=[];var imgs=document.querySelectorAll('img');for(var i=0;i<imgs.length&&out.length<80;i++){var s=imgs[i].currentSrc||imgs[i].src;if(s&&s.indexOf('data:')!==0&&out.indexOf(s)<0)out.push(s)}return JSON.stringify(out)}catch(e){return '[]'}})()") { result ->
-        val raw = parseJsString(result) ?: "[]"
-        val urls = mutableListOf<String>()
-        try { val arr = org.json.JSONArray(raw); for (i in 0 until arr.length()) urls.add(arr.getString(i)) } catch (err: Exception) { ZLog.w("MainActivity", "Error in showPageImages", err) }
-        if (urls.isEmpty()) { toast("No images found on this page"); return@evaluateJavascript }
-        val items = urls.map { it.substringAfterLast('/').substringBefore('?').ifEmpty { it } }.toTypedArray()
-        AlertDialog.Builder(this).setTitle("Picture mode (${urls.size} images)")
-            .setItems(items) { _, i -> newTab(urls[i]) }.setNegativeButton("Close", null).show()
+    val target = web
+    val navigation = state(target).navigation
+    target.evaluateJavascript(
+        "(function(){var out=[],seen=new Set(),len=0,imgs=document.images;" +
+        "for(var i=0;i<imgs.length&&i<5000&&out.length<250;i++){var s=imgs[i].currentSrc||imgs[i].src;" +
+        "if(s&&s.length<=8192&&/^https?:/i.test(s)&&!seen.has(s)){len+=s.length;if(len>125000)break;" +
+        "seen.add(s);out.push(s)}}return out;})()"
+    ) { result ->
+        fun valid() = pageVisible && isCurrent(target, navigation)
+        if (!valid()) return@evaluateJavascript
+        onIo(work = {
+            require(result != null && result.length <= 512000)
+            result.pageStrings(250, 8192).mapNotNullTo(ArrayList<String>()) { siteUri(it)?.toString() }
+        }, failed = { if (valid()) toast("Unable to read page images") }) { urls ->
+            if (!valid()) return@onIo
+            if (highlight != null && urls.remove(highlight)) urls.add(0, highlight)
+            if (urls.isEmpty()) { toast("No images found on this page"); return@onIo }
+            val items = urls.map { it.substringAfterLast('/').substringBefore('?').ifEmpty { it }.take(256) }.toTypedArray()
+            val dialog = AlertDialog.Builder(this).setTitle("Picture mode (${urls.size} images)")
+                .setItems(items) { _, i -> if (isCurrent(target, navigation)) newTab(urls[i]) }.setNegativeButton("Close", null).create()
+            showTabDialog(target, dialog)
+        }
     }
 }
 
 internal fun MainActivity.saveCurrentPage() {
-    val st = state(web)
+    val target = web
+    val st = state(target)
     if (!st.page) return
-    val url = try { web.url } catch (_: Exception) { null } ?: return
-    val title = try { web.title } catch (_: Exception) { null } ?: url
-    web.evaluateJavascript("(function(){try{return document.documentElement.outerHTML}catch(e){return ''}})()") { result ->
-        val html = parseJsString(result)
-        if (html.isNullOrEmpty()) { toast("Unable to save page"); return@evaluateJavascript }
-        try {
-            val dir = File(filesDir, "saved").also { it.mkdirs() }
-            val name = "saved_" + System.currentTimeMillis() + ".html"
-            File(dir, name).writeText(html)
-            db.addSaved(title, url, name)
-            toast("Page saved")
-        } catch (_: Exception) { toast("Unable to save page") }
+    val url = target.url ?: return
+    val navigation = st.navigation
+    val title = (target.title ?: url).take(4096)
+    fun save() {
+        if (!isCurrent(target, navigation) || target.url != url) return
+        fetchDocument(target, MAX_SAVED_PAGE_BYTES, truncate = false) { parts, _ ->
+            onIo(BrowserIo.writes, work = {
+                val dir = File(filesDir, "saved").also { it.mkdirs() }
+                val page = File.createTempFile("saved_", ".html", dir)
+                var committed = false
+                try {
+                    page.bufferedWriter().use { out -> parts.forEach { out.write(it) } }
+                    require(page.length() in 1L..MAX_SAVED_PAGE_BYTES.toLong())
+                    val old = Db(applicationContext).use { it.replaceSaved(title, url, page.name) }
+                    committed = true
+                    if (old != null && old != page.name && old == File(old).name && old.endsWith(".html"))
+                        File(dir, old).delete()
+                } finally { if (!committed) page.delete() }
+            }, failed = { toast("Unable to save page (8 MB limit)") }) { toast("Page saved") }
+        }
     }
+    if (st.incognito) {
+        val dialog = AlertDialog.Builder(this).setTitle("Save private page?")
+            .setMessage("This page and its address will remain in Saved pages after Incognito closes.")
+            .setPositiveButton("Save") { _, _ -> save() }.setNegativeButton("Cancel", null).create()
+        showTabDialog(target, dialog)
+    } else save()
 }
 
 internal fun MainActivity.parseJsString(result: String?): String? {
-    if (result == null || result == "null") return null
+    if (result == null || result.length > 640000 || !result.startsWith('"')) return null
     return try {
-        val v = org.json.JSONTokener(result).nextValue()
-        v as? String ?: result
-    } catch (_: Exception) { result }
+        org.json.JSONTokener(result).nextValue() as? String
+    } catch (_: Exception) { null }
 }
 
 internal fun MainActivity.startPicker() {
-    val st = state(web)
-    if (!st.page) return
+    val target = web
+    val st = state(target)
+    if (!st.page || st.localPage || st.openingSavedId != null || st.failedNavigation || !target.settings.javaScriptEnabled ||
+        st.pickerActive || st.pageUrl != target.url || siteUri(st.pageUrl) == null) return
+    if (st.incognito) { toast("Custom ad rules are unavailable in Incognito"); return }
     val token = UUID.randomUUID().toString()
     st.pickerActive = true
     st.pickerToken = token
-    web.evaluateJavascript(PICKER_JS.replace("__ZERO_PICKER_TOKEN__", JSONObject.quote(token)), null)
+    target.evaluateJavascript(PICKER_JS.replace("__ZERO_PICKER_TOKEN__", JSONObject.quote(token))) { result ->
+        if (result != "true" && st.view === target && st.pickerToken == token) {
+            st.pickerActive = false
+            st.pickerToken = null
+            if (currentWebOrNull() === target) toast("Unable to select elements on this page")
+        }
+    }
 }
 
 internal fun MainActivity.cancelPicker() {
@@ -305,49 +500,184 @@ internal fun MainActivity.readAloud() {
     if (ttsReady && tts?.isSpeaking == true) {
         tts?.stop(); toast("Stopped reading"); return
     }
-    web.evaluateJavascript("(function(){try{return ((document.body&&document.body.innerText)||'').replace(/\\s+/g,' ').trim().slice(0,6000)}catch(e){return ''}})()") { result ->
-        val text = parseJsString(result)
-        if (text.isNullOrBlank()) { toast("No text to read"); return@evaluateJavascript }
+    val target = web
+    val navigation = state(target).navigation
+    if (!state(target).reader && (state(target).localPage || state(target).failedNavigation ||
+        !target.settings.javaScriptEnabled || state(target).pageUrl != target.url)) {
+        toast("Read aloud is unavailable on this page")
+        return
+    }
+    val max = TextToSpeech.getMaxSpeechInputLength()
+    fun read(text: String?) {
+        if (!isCurrent(target, navigation)) return
+        if (text.isNullOrBlank() || text.length > max) { toast("No text to read"); return }
         readText = text
         if (tts == null) {
-            tts = TextToSpeech(this) { status ->
+            tts = TextToSpeech(applicationContext) { status ->
+                if (isDestroyed || isFinishing) return@TextToSpeech
                 if (status == TextToSpeech.SUCCESS) {
                     ttsReady = true
                     try { tts?.setLanguage(Locale.getDefault()) } catch (err: Exception) { ZLog.w("MainActivity", "Error in readAloud", err) }
                     val pending = readText
                     if (!pending.isNullOrBlank()) speakText(pending)
-                } else toast("Text-to-speech is not available")
+                } else {
+                    tts?.shutdown(); tts = null; readText = null
+                    toast("Text-to-speech is not available")
+                }
             }
         } else if (ttsReady) speakText(text)
     }
+    val reader = state(target).readerText
+    if (reader != null) read(reader.take(max))
+    else target.evaluateJavascript("(function(){try{return ((document.body&&document.body.innerText)||'').slice(0,10000).replace(/\\s+/g,' ').trim().slice(0,$max)}catch(e){return ''}})()") { read(parseJsString(it)) }
 }
 
 internal fun MainActivity.speakText(text: String) {
     try {
-        tts?.speak(text, TextToSpeech.QUEUE_FLUSH, Bundle(), "zero-read")
-        toast("Reading aloud")
+        readText = null
+        val result = tts?.speak(text, TextToSpeech.QUEUE_FLUSH, Bundle(), "zero-read")
+        toast(if (result == TextToSpeech.SUCCESS) "Reading aloud" else "Unable to read aloud")
     } catch (_: Exception) { toast("Unable to read aloud") }
 }
 
 internal fun MainActivity.addToHomeScreen() {
-    if (!state(web).page) return
-    val url = try { web.url } catch (_: Exception) { null } ?: return
+    val owner = web
+    val tab = state(owner)
+    if (!tab.page) return
+    val navigation = tab.navigation
+    val url = tab.location()
+    val page = siteUri(url) ?: return
     val title = (try { web.title } catch (_: Exception) { null } ?: url).take(60)
-    if (Build.VERSION.SDK_INT >= 26) {
-        try {
-            val mgr = getSystemService(ShortcutManager::class.java)
-            if (mgr == null || !mgr.isRequestPinShortcutSupported) {
-                toast("Shortcuts are not supported by this launcher"); return
-            }
-            val icon = Icon.createWithResource(this, R.drawable.ic_launcher)
-            val shortcut = ShortcutInfo.Builder(this, "zero_" + System.currentTimeMillis())
-                .setShortLabel(title).setLongLabel(title).setIcon(icon)
-                .setIntent(Intent(this, MainActivity::class.java).setAction(Intent.ACTION_VIEW).setData(Uri.parse(url)))
-                .build()
-            mgr.requestPinShortcut(shortcut, null)
-            toast("Shortcut requested")
-        } catch (_: Exception) { toast("Unable to add shortcut") }
-    } else toast("Requires Android 8.0 or newer")
+    if (Build.VERSION.SDK_INT < 26) { toast("Requires Android 8.0 or newer"); return }
+
+    // Edit dialog: site icon on the left, editable title and URL.
+    var siteIcon: Bitmap? = owner.favicon?.takeIf { !it.isRecycled && it.width <= 512 && it.height <= 512 }
+        ?.copy(Bitmap.Config.ARGB_8888, false)
+    var iconBitmap: Bitmap? = siteIcon
+    var customIcon = false
+    var letterMode = false
+    val iconView = ImageView(this).apply {
+        scaleType = ImageView.ScaleType.FIT_CENTER
+        setPadding(dp(6), dp(6), dp(6), dp(6))
+    }
+    fun showIcon() {
+        val bmp = iconBitmap
+        if (bmp != null) iconView.setImageBitmap(bmp)
+        else iconView.setImageBitmap(letterIcon(title))
+    }
+    showIcon()
+    // Fetch the site's own icon (apple-touch-icon / icon link, else
+    // /favicon.ico) so the shortcut does not use a generic letter.
+    if (!tab.incognito && !tab.insecure && !tab.localPage && !tab.failedNavigation && owner.settings.javaScriptEnabled &&
+        page.scheme == "https" && owner.url == tab.pageUrl) owner.evaluateJavascript(
+        "(function(){var ls=document.querySelectorAll('link[rel~=apple-touch-icon],link[rel~=icon]');" +
+        "var best='';for(var i=0;i<ls.length&&i<50;i++){if(ls[i].href&&ls[i].href.length<=4096)best=ls[i].href;}return best;})()"
+    ) { raw ->
+        if (!isCurrent(owner, navigation)) return@evaluateJavascript
+        val href = parseJsString(raw)?.takeIf { it.length <= 4096 }?.let { siteUri(it, true) }
+            ?.takeIf { page.sameWebOrigin(it) }?.toString()
+            ?: "https://${page.authority}/favicon.ico"
+        onIo(BrowserIo.network, work = { downloadIcon(href) ?: applicationContext.favicon(url) }) { bmp ->
+            if (bmp == null || !iconView.isAttachedToWindow || !isCurrent(owner, navigation)) return@onIo
+            siteIcon = bmp
+            if (!customIcon) { iconBitmap = bmp; showIcon() }
+        }
+    }
+
+    val titleInput = EditText(this).apply {
+        setText(title); setSelection(text.length); textSize = 14.5f
+        background = null; maxLines = 1
+    }
+    val urlInput = EditText(this).apply {
+        setText(url); textSize = 14.5f; background = null; maxLines = 1
+        inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
+    }
+    val fields = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+    fields.addView(titleInput, -1, dp(48))
+    fields.addView(View(this).apply { setBackgroundColor(0xFFDDDDDD.toInt()) }, -1, 1)
+    fields.addView(urlInput, -1, dp(48))
+    fields.addView(View(this).apply { setBackgroundColor(0xFFDDDDDD.toInt()) }, -1, 1)
+    val body = LinearLayout(this).apply {
+        orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL
+        setPadding(dp(20), dp(8), dp(20), dp(4))
+    }
+    iconView.setOnClickListener {
+        val picker = AlertDialog.Builder(this).setTitle("Shortcut icon")
+            .setItems(arrayOf("Website icon", "Letter icon", "Choose from gallery")) { _, i ->
+                when (i) {
+                    0 -> { customIcon = false; letterMode = false; iconBitmap = siteIcon; showIcon() }
+                    1 -> { customIcon = true; letterMode = true; iconBitmap = letterIcon(titleInput.text.toString()); showIcon() }
+                    2 -> pickIcon(iconView) { bmp ->
+                        customIcon = true; letterMode = false; iconBitmap = bmp; showIcon()
+                    }
+                }
+            }.create()
+        showTabDialog(owner, picker)
+    }
+    body.addView(iconView, dp(64), dp(64))
+    body.addView(fields, LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = dp(14) })
+
+    val dialog = AlertDialog.Builder(this).setTitle("Add shortcut").setView(body)
+        .setNegativeButton("Cancel", null)
+        .setPositiveButton("OK") { _, _ ->
+            if (!isCurrent(owner, navigation)) return@setPositiveButton
+            val name = titleInput.text.toString().trim().ifEmpty { title }.take(80)
+            val target = urlInput.text.toString().trim().ifEmpty { url }
+            // Regenerate a letter icon from the edited name, so it never
+            // shows the first letter of the pre-edit title.
+            pinShortcut(name, target, if (letterMode) letterIcon(name) else iconBitmap ?: letterIcon(name))
+        }.create()
+    showTabDialog(owner, dialog) { if (pendingIconPick?.target === iconView) pendingIconPick = null }
+}
+
+internal fun MainActivity.pinShortcut(name: String, url: String, bitmap: Bitmap) {
+    if (Build.VERSION.SDK_INT < 26 || siteUri(url) == null || name.isBlank()) { toast("Invalid shortcut"); return }
+    try {
+        val mgr = getSystemService(ShortcutManager::class.java)
+        if (mgr == null || !mgr.isRequestPinShortcutSupported) {
+            toast("Shortcuts are not supported by this launcher"); return
+        }
+        // Pad into the adaptive-icon safe zone so launchers do not crop it.
+        val size = 432
+        val padded = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(padded)
+        canvas.drawColor(-1)
+        val inset = (size * 0.18f).toInt()
+        canvas.drawBitmap(bitmap, null, Rect(inset, inset, size - inset, size - inset), null)
+        val shortcut = ShortcutInfo.Builder(this, "zero_" + System.currentTimeMillis())
+            .setShortLabel(name).setLongLabel(name)
+            .setIcon(Icon.createWithAdaptiveBitmap(padded))
+            .setIntent(Intent(this, MainActivity::class.java).setAction(Intent.ACTION_VIEW).setData(Uri.parse(url)))
+            .build()
+        toast(if (mgr.requestPinShortcut(shortcut, null)) "Shortcut requested" else "Unable to add shortcut")
+    } catch (_: Exception) { toast("Unable to add shortcut") }
+}
+
+internal fun letterIcon(title: String): Bitmap {
+    val size = 192
+    val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+    val canvas = Canvas(bmp)
+    canvas.drawColor(0xFF7FA8C9.toInt())
+    val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = -1; textSize = size * 0.45f; textAlign = Paint.Align.CENTER
+    }
+    val letter = title.trim().firstOrNull()?.uppercase() ?: "Z"
+    canvas.drawText(letter, size / 2f, size / 2f - (paint.descent() + paint.ascent()) / 2f, paint)
+    return bmp
+}
+
+private fun downloadIcon(href: String): Bitmap? {
+    if (siteUri(href, httpsOnly = true) == null) return null
+    var con: java.net.HttpURLConnection? = null
+    return try {
+        con = java.net.URL(href).openConnection() as java.net.HttpURLConnection
+        con.connectTimeout = 6000; con.readTimeout = 6000
+        con.instanceFollowRedirects = false
+        con.useCaches = false
+        con.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android) Zero")
+        if (con.responseCode != 200 || con.contentLengthLong > 1024 * 1024) return null
+        decodeIcon(con.inputStream.use { it.readLimited(1024 * 1024) })
+    } catch (_: Exception) { null } finally { try { con?.disconnect() } catch (_: Exception) {} }
 }
 
 internal fun MainActivity.scanQr() {
@@ -355,9 +685,29 @@ internal fun MainActivity.scanQr() {
     catch (_: Exception) { toast("Unable to open QR scanner") }
 }
 
+internal fun MainActivity.previewScan(text: String) {
+    if (text.length > 8192 || text.any { it in '\u202a'..'\u202e' || it in '\u2066'..'\u2069' }) {
+        toast("Invalid QR code")
+        return
+    }
+    val uri = siteUri(text)
+    val target = web
+    val navigation = state(target).navigation
+    val dialog = AlertDialog.Builder(this).setTitle("Scanned QR code")
+        .setMessage(if (uri == null) text else "Site: ${uri.authority}\n\n$uri")
+        .setNegativeButton("Cancel", null)
+        .setNeutralButton("Copy") { _, _ -> copyText(text) }
+    if (uri != null) dialog.setPositiveButton("Open") { _, _ ->
+        if (isCurrent(target, navigation)) {
+            if (state(target).page) newTab(uri.toString()) else open(uri.toString())
+        }
+    }
+    showTabDialog(target, dialog.create())
+}
+
 internal fun MainActivity.orientationDialog() {
     AlertDialog.Builder(this).setTitle("Orientation")
-        .setSingleChoiceItems(arrayOf("System", "Auto", "Portrait", "Landscape"), prefs.getInt("orientation", 0).coerceIn(0, 3)) { d, i ->
+        .setSingleChoiceItems(arrayOf("System", "Auto", "Portrait", "Landscape"), prefs.prefInt("orientation", 0).coerceIn(0, 3)) { d, i ->
             d.dismiss(); prefs.edit().putInt("orientation", i).apply(); applyOrientation()
         }.show()
 }
@@ -373,37 +723,53 @@ internal fun MainActivity.clearDataDialog() {
                 if (picked[3]) '1' else '0', if (picked[4]) '1' else '0',
                 if (picked[1]) '1' else '0'
             ).concatToString()
-            wipe(mask)
-            if (mask[0] == '1' || mask[3] == '1' || mask[4] == '1') {
-                // reload current page after clearing cookies/cache
-                if (state(web).page) web.reload() else loadHome(web)
+            wipe(mask) { ok ->
+                if (isFinishing || isDestroyed) return@wipe
+                syncHistoryClear()
+                toast(if (ok) "Data cleared" else "Some browsing data could not be cleared")
             }
-            toast("Data cleared")
         }.setNegativeButton("Cancel", null).show()
 }
 
-internal fun MainActivity.handleExternalScheme(w: WebView, uri: Uri, hasGesture: Boolean) {
-    val host = state(w).lastHost
+internal fun MainActivity.handleExternalScheme(w: WebView, uri: Uri, hasGesture: Boolean, parsed: Intent? = null) {
+    val tab = liveTab(w) ?: return
+    val navigation = tab.navigation
+    if (!hasGesture || !canPrompt(w, navigation)) return
+    val host = tab.lastHost
+    val dest = if (parsed == null) uri else parsed.data ?: return
+    val scheme = dest.scheme?.lowercase() ?: return
+    if (scheme in setOf("content", "file", "javascript", "data", "intent", "zero-saved", "android.resource", "about", "blob")) return
+    if (scheme in setOf("https", "http") && siteUri(dest.toString()) == null) return
+    if (parsed?.`package` == packageName) return
     val sc = SiteConfig.effective(this, host)
     fun launch() {
+        if (!isCurrent(w, navigation)) return
         try {
-            startActivity(Intent(Intent.ACTION_VIEW, uri).addCategory(Intent.CATEGORY_BROWSABLE))
-        } catch (_: Exception) { toast("No app can handle this link") }
+            // Forward a fresh browsable intent, without page-supplied extras or grants.
+            startActivity(Intent(Intent.ACTION_VIEW, dest).addCategory(Intent.CATEGORY_BROWSABLE).apply {
+                parsed?.`package`?.let { setPackage(it) }
+            })
+        } catch (_: Exception) {
+            val fallback = parsed?.getStringExtra("browser_fallback_url")
+            if (fallback != null && siteUri(fallback, httpsOnly = true) != null) open(fallback)
+            else toast("No app can handle this link")
+        }
     }
-    when (sc.openApp) {
+    when (if (tab.incognito && sc.openApp == "Allow") "Ask first" else sc.openApp) {
         "Allow" -> launch()
         "Block" -> toast("App launch blocked for this site")
-        else -> if (hasGesture) {
-            AlertDialog.Builder(this).setTitle("Open app?").setMessage("Open this link with an external app?\n$uri")
-                .setPositiveButton("Open") { _, _ -> launch() }
-                .setNegativeButton("Cancel", null).show()
-        } else toast("App launch blocked")
+        else -> {
+            val builder = AlertDialog.Builder(this).setTitle("Open app?")
+                .setMessage("Open this link from $host with an external app?\n$dest")
+            showWebPrompt(w, builder, "Open", "Cancel") { if (it) launch() }
+        }
     }
 }
 
 internal fun MainActivity.screen(title: String) {
+    settingsEpoch = SiteConfig.pageEpoch()
     startActivityForResult(Intent(this, ScreenActivity::class.java)
-        .putExtra("title", title).putExtra("host", currentHost()), 4)
+        .putExtra("title", title).putExtra("host", if (state(web).incognito) "" else currentHost()), 4)
 }
 
 internal fun MainActivity.library(tab: String) = startActivityForResult(Intent(this, LibraryActivity::class.java).putExtra("tab", tab), 3)

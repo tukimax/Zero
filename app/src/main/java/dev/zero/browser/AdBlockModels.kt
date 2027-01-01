@@ -1,18 +1,6 @@
 package dev.zero.browser
 
-import android.content.Context
-import android.net.Uri
-import android.os.Handler
-import android.os.Looper
-import org.json.JSONArray
-import org.json.JSONObject
-import java.io.File
-import java.net.HttpURLConnection
-import java.net.URL
-import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.atomic.AtomicLong
-
-enum class ReqType { DOCUMENT, SUBDOCUMENT, STYLESHEET, SCRIPT, IMAGE, FONT, MEDIA, XHR, WEBSOCKET, PING, OTHER }
+enum class ReqType { DOCUMENT, SUBDOCUMENT, STYLESHEET, SCRIPT, IMAGE, FONT, MEDIA, OBJECT, XHR, WEBSOCKET, PING, OTHER }
 
 internal const val T_DOC = 1 shl 0
 internal const val T_SUB = 1 shl 1
@@ -26,7 +14,17 @@ internal const val T_WS = 1 shl 8
 internal const val T_PING = 1 shl 9
 internal const val T_OTHER = 1 shl 10
 internal const val T_POPUP = 1 shl 11
-internal const val T_ALL = (1 shl 12) - 1
+internal const val T_OBJECT = 1 shl 12
+
+// ABP page exceptions apply to requests made by the document, separately
+// from the resource types matched by a normal network exception.
+internal const val ALLOW_DOCUMENT = 1
+internal const val ALLOW_GENERIC_BLOCK = 1 shl 1
+internal const val ALLOW_ELEMENT_HIDE = 1 shl 2
+internal const val ALLOW_GENERIC_HIDE = 1 shl 3
+
+/** Canonical host form used at every engine entry point. */
+internal fun normalizeHost(host: String): String = host.trim().lowercase().trimEnd('.')
 
 internal fun typeBit(type: ReqType): Int = when (type) {
     ReqType.DOCUMENT -> T_DOC
@@ -36,6 +34,7 @@ internal fun typeBit(type: ReqType): Int = when (type) {
     ReqType.IMAGE -> T_IMAGE
     ReqType.FONT -> T_FONT
     ReqType.MEDIA -> T_MEDIA
+    ReqType.OBJECT -> T_OBJECT
     ReqType.XHR -> T_XHR
     ReqType.WEBSOCKET -> T_WS
     ReqType.PING -> T_PING
@@ -52,140 +51,135 @@ data class AdSubscription(
 
 internal class DomainCond(val includes: List<String>, val excludes: List<String>) {
     fun applies(host: String): Boolean {
-        if (host.isEmpty()) return includes.isEmpty() && excludes.isEmpty()
-        for (e in excludes) if (domMatch(host, e)) return false
-        if (includes.isEmpty()) return true
-        for (i in includes) if (domMatch(host, i)) return true
+        if (this === ANY) return true
+        if (host.isEmpty()) return false
+        // A more specific domain can opt back in below an excluded parent.
+        var excluded = 0
+        for (e in excludes) if (e.length > excluded && domMatch(host, e)) excluded = e.length
+        if (includes.isEmpty()) return excluded == 0
+        for (i in includes) if (i.length > excluded && domMatch(host, i)) return true
         return false
     }
 
     companion object {
-        private val regexCache = ConcurrentHashMap<String, Regex>()
+        val ANY = DomainCond(emptyList(), emptyList())
 
-        fun domMatch(host: String, raw: String): Boolean {
-            var p = raw.trim().lowercase()
-            if (p.isEmpty()) return false
-            if (p == "*") return true
-            if (p.startsWith("~")) p = p.substring(1)
-            val h = host.lowercase()
+        private fun domMatch(host: String, p: String): Boolean {
             if (p.endsWith(".*")) {
                 val base = p.dropLast(2)
-                if (h.startsWith("$base.") || h.contains(".$base.")) return true
-                return false
+                if (!host.contains(base) || ':' in host) return false
+                val suffix = NetworkRule.registrable(host).substringAfter('.', "")
+                if (suffix.isEmpty()) return false
+                val domain = host.removeSuffix(".$suffix")
+                return domain == base || domain.endsWith(".$base")
             }
-            if (p.startsWith("*.")) {
-                val base = p.substring(2)
-                return h == base || h.endsWith(".$base")
-            }
-            if ('*' in p) {
-                val rx = regexCache.getOrPut(p) {
-                    Regex("^" + Regex.escape(p).replace("\\*", ".*") + "$")
-                }
-                return rx.matches(h)
-            }
-            return h == p || h.endsWith(".$p")
+            return host.endsWith(p) && (host.length == p.length || host[host.length - p.length - 1] == '.')
         }
     }
+}
+
+/** Match ABP wildcards iteratively. Only the last star can need more input. */
+private fun wildcardMatch(
+    text: String, offset: Int, pattern: String, start: Int, end: Int, anchorEnd: Boolean,
+    search: Boolean = false
+): Boolean {
+    var i = offset
+    var p = start
+    var retry = if (search) start else -1
+    var next = offset
+    while (i < text.length) {
+        val c = text[i]
+        when {
+            p == end && !anchorEnd -> return true
+            p < end && pattern[p] == '*' -> { retry = ++p; next = i }
+            p < end && (if (pattern[p] == '^')
+                c !in 'a'..'z' && c !in 'A'..'Z' && c !in '0'..'9' && c !in "_.%-"
+                else pattern[p] == c) -> { p++; i++ }
+            retry < 0 -> return false
+            else -> { p = retry; i = ++next }
+        }
+    }
+    while (p < end && (pattern[p] == '*' || pattern[p] == '^')) p++
+    return p == end
 }
 
 internal class RuleOptions {
     var typeMask = 0
     var notTypeMask = 0
-    var includeDomains: List<String>? = null
-    var excludeDomains: List<String> = emptyList()
-    var denyAllow: List<String> = emptyList()
+    var domains = DomainCond.ANY
     var thirdParty: Boolean? = null
     var matchCase = false
-    var important = false
-    var badfilter = false
-    var skip = false
-    var documentOption = false
-    var elemhide = false
-    var generichide = false
-    var specifichide = false
+    var pageExceptions = 0
+}
+
+internal sealed interface AbpRule {
+    val domains: DomainCond
+    val exception: Boolean
 }
 
 internal class NetworkRule(
-    val raw: String,
     val pattern: String,
-    val exception: Boolean,
+    override val exception: Boolean,
     val options: RuleOptions,
     val hostAnchor: String?
-) {
-    @Volatile private var compiled: Regex? = null
-
+) : AbpRule {
+    override val domains get() = options.domains
     /** "||host^" rules may block a whole page; other rules without a type only block resources. */
     private val hostOnly = HOST_ONLY.matches(pattern)
 
-    /** Longest plain substring: a cheap check before running the regex. */
-    private val literal = pattern.split('*', '^', '|').maxByOrNull { it.length } ?: ""
+    /** Reject unrelated requests without scanning the complete pattern. */
+    private val literal = when {
+        hostOnly && hostAnchor != null && !options.matchCase -> ""
+        pattern.none { it == '*' || it == '^' || it == '|' } -> pattern
+        else -> pattern.split('*', '^', '|').maxByOrNull { it.length }.orEmpty()
+    }
 
-    fun regex(): Regex {
-        compiled?.let { return it }
-        val p = if (options.matchCase) pattern else pattern.lowercase()
-        val sb = StringBuilder()
-        var i = 0
-        var end = p.length
-        var endAnchor = false
-        if (p.endsWith("|") && !p.endsWith("||")) { endAnchor = true; end-- }
-        if (p.startsWith("||")) {
-            sb.append("^[a-z][a-z0-9+.-]*://(?:[^/?#]*\\.)?")
-            i = 2
-        } else if (p.startsWith("|")) {
-            sb.append("^")
-            i = 1
-        }
-        while (i < end) {
-            val c = p[i]
-            when (c) {
-                '*' -> sb.append(".*")
-                '^' -> sb.append("(?:[^a-z0-9_.%-]|${'$'})")
-                '|' -> sb.append("\\|")
-                else -> sb.append(escapeRegex(c))
+    private fun matchesPattern(url: String, host: String): Boolean {
+        if (pattern == "*") return true
+        if (hostOnly && hostAnchor != null && !options.matchCase)
+            return host == hostAnchor || host.endsWith(".$hostAnchor")
+        if (literal.length + 2 == pattern.length && pattern.startsWith('|') && pattern.endsWith('|'))
+            return url == literal
+        if (literal.isNotEmpty() && literal !in url) return false
+        if (literal.length == pattern.length) return true
+        val anchorEnd = pattern.endsWith('|') && !pattern.endsWith("||")
+        val end = if (anchorEnd) pattern.lastIndex else pattern.length
+        if (pattern.startsWith("||")) {
+            val scheme = url.indexOf("://")
+            if (scheme < 0) return false
+            var start = scheme + 3
+            val hostEnd = start + host.length
+            while (start < hostEnd && start < url.length) {
+                if (wildcardMatch(url, start, pattern, 2, end, anchorEnd)) return true
+                val dot = url.indexOf('.', start)
+                if (dot < 0 || dot >= hostEnd) break
+                start = dot + 1
             }
-            i++
+            return false
         }
-        if (endAnchor) sb.append("${'$'}")
-        val opts = if (options.matchCase) emptySet() else setOf(RegexOption.IGNORE_CASE)
-        val r = Regex(sb.toString(), opts)
-        compiled = r
-        return r
+        val anchored = pattern.startsWith('|')
+        return wildcardMatch(url, 0, pattern, if (anchored) 1 else 0, end, anchorEnd, search = !anchored)
     }
 
-    private fun escapeRegex(c: Char): String = when (c) {
-        '\\', '.', '+', '?', '(', ')', '[', ']', '{', '}', '^', '$' -> "\\$c"
-        else -> c.toString()
-    }
-
-    fun matches(url: String, host: String, pageHost: String, type: ReqType): Boolean {
+    fun matches(url: String, host: String, pageHost: String, type: ReqType, popup: Boolean = false,
+                thirdParty: Boolean? = null): Boolean {
         val o = options
-        val bit = typeBit(type)
-        if (!exception && type == ReqType.DOCUMENT && (o.typeMask and T_DOC) == 0 && !hostOnly) return false
+        val bit = if (popup) T_DOC or T_POPUP else typeBit(type)
+        if (!exception && type == ReqType.DOCUMENT && (o.typeMask and bit) == 0 && !hostOnly) return false
         if (o.typeMask != 0 && (o.typeMask and bit) == 0) return false
         if ((o.notTypeMask and bit) != 0) return false
         if (o.thirdParty != null) {
-            val third = isThirdParty(host, pageHost)
+            val third = thirdParty ?: isThirdParty(host, pageHost)
             if (o.thirdParty != third) return false
         }
-        val inc = o.includeDomains
-        if (inc != null && inc.isNotEmpty()) {
-            if (pageHost.isEmpty()) return false
-            var ok = false
-            for (d in inc) if (DomainCond.domMatch(pageHost, d)) { ok = true; break }
-            if (!ok) return false
-        }
-        for (d in o.excludeDomains) {
-            if (pageHost.isNotEmpty() && DomainCond.domMatch(pageHost, d)) return false
-        }
-        for (d in o.denyAllow) {
-            if (DomainCond.domMatch(host, d)) return false
-        }
-        if (literal.isNotEmpty() && !url.contains(literal, ignoreCase = !o.matchCase)) return false
-        return regex().containsMatchIn(url)
+        return domains.applies(pageHost) && matchesPattern(url, host)
     }
 
+    fun appliesToPage(url: String, host: String): Boolean =
+        options.thirdParty != true && domains.applies(host) && matchesPattern(url, host)
+
     companion object {
-        private val HOST_ONLY = Regex("^\\|\\|[A-Za-z0-9_.-]+\\^?$")
+        private val HOST_ONLY = Regex("^\\|\\|(?:[A-Za-z0-9_.-]+|\\[[a-fA-F0-9:.]+\\])\\^?$")
         private val cc2 = setOf(
             "co", "com", "net", "org", "gov", "ac", "edu", "mil", "sch", "or", "ne", "go", "web",
             "id", "uk", "au", "jp", "br", "in", "kr", "cn", "de", "fr", "ru", "it", "es", "nl", "pl",
@@ -215,17 +209,6 @@ internal class NetworkRule(
 
 internal class CosmeticRule(
     val selector: String,
-    val cond: DomainCond,
-    val exception: Boolean,
-    val generic: Boolean,
-    val entity: Boolean
-)
-
-internal class ScriptletRule(
-    val name: String,
-    val args: List<String>,
-    val cond: DomainCond,
-    val exception: Boolean,
-    val generic: Boolean,
-    val entity: Boolean
-)
+    override val domains: DomainCond,
+    override val exception: Boolean
+) : AbpRule

@@ -7,10 +7,53 @@ import org.json.JSONObject
 
 val Context.zeroPrefs get() = getSharedPreferences("zero", Context.MODE_PRIVATE)
 
+// Every edit to a SharedPreferences file rewrites the whole XML at the next
+// lifecycle flush. Large values therefore get files of their own, so changing a
+// small setting never rewrites megabytes of scripts or filters on the main thread.
+internal val Context.scriptPrefs get() = getSharedPreferences("zero_scripts", Context.MODE_PRIVATE)
+internal val Context.filterPrefs get() = getSharedPreferences("zero_filters", Context.MODE_PRIVATE)
+internal val Context.vaultPrefs get() = getSharedPreferences("zero_vault", Context.MODE_PRIVATE)
+internal val Context.sessionPrefs get() = getSharedPreferences("zero_session", Context.MODE_PRIVATE)
+
+/** Type-tolerant preference accessors: a value stored under the wrong type
+ *  (legacy migration, hand-edited or imported backup) must never crash. */
+// Android copies the complete preferences map for getAll(). Only use it to
+// recover legacy values which actually have the wrong type.
 fun SharedPreferences.prefBool(key: String, def: Boolean): Boolean = try {
     getBoolean(key, def)
 } catch (_: ClassCastException) {
-    try { getInt(key, if (def) 1 else 0) != 0 } catch (_: Exception) { def }
+    when (val v = all[key]) {
+        is Number -> v.toInt() != 0
+        is String -> when (v.lowercase()) { "true", "1" -> true; "false", "0" -> false; else -> def }
+        else -> def
+    }
+}
+
+fun SharedPreferences.prefInt(key: String, def: Int): Int = try {
+    getInt(key, def)
+} catch (_: ClassCastException) {
+    when (val v = all[key]) {
+        is Number -> v.toInt()
+        is Boolean -> if (v) 1 else 0
+        is String -> v.toIntOrNull() ?: def
+        else -> def
+    }
+}
+
+fun SharedPreferences.prefFloat(key: String, def: Float): Float = try {
+    getFloat(key, def)
+} catch (_: ClassCastException) {
+    when (val v = all[key]) {
+        is Number -> v.toFloat()
+        is String -> v.toFloatOrNull() ?: def
+        else -> def
+    }
+}
+
+fun SharedPreferences.prefString(key: String, def: String): String = try {
+    getString(key, def) ?: def
+} catch (_: ClassCastException) {
+    all[key]?.toString() ?: def
 }
 
 /** User-agent presets. "Default" means the WebView's own user-agent. */
@@ -34,79 +77,194 @@ data class SiteSettings(
     val adblock: Boolean = true,
     val js: Boolean = true,
     val cookies: Boolean = true,
-    val popups: Boolean = true,
+    val popups: String = "Ask first",
+    val imagesWifiOnly: Boolean = false,
     val openApp: String = "Ask first",
     val redirect: Boolean = true,
     val microphone: String = "Ask first",
     val camera: String = "Ask first",
     val location: String = "Blocked",
-    val clipboard: String = "Allowed",
+    val clipboard: String = "Allow",
+    val protectedMedia: String = "Ask first",
     val goBackNoReload: Boolean = true
 )
 
+/** Clipboard choices are Allow / Block / Ask first; older stored values
+ *  ("Allowed"/"Blocked") are migrated on read. */
+fun normalizeClipboard(v: String): String = when (v) {
+    "Allowed" -> "Allow"
+    "Blocked" -> "Block"
+    "Allow", "Block", "Ask first" -> v
+    else -> "Allow"
+}
+
+fun normalizePopups(v: Any?): String = when (v) {
+    is Boolean -> if (v) "Ask first" else "Block"
+    "Allow", "Block", "Ask first" -> v as String
+    "Allowed" -> "Allow"
+    "Blocked" -> "Block"
+    else -> "Ask first"
+}
+
+fun normalizeTri(v: String): String = when (v) {
+    "Blocked" -> "Block"
+    "Allowed" -> "Allow"
+    "Allow", "Block", "Ask first" -> v
+    else -> "Ask first"
+}
+
 object SiteConfig {
+    fun allowSsl(c: Context): Boolean = c.zeroPrefs.prefBool("allowssl", false)
+
+    private val effectiveCache = HashMap<String, SiteSettings>()
+    private var siteSnapshot: JSONObject? = null
+    private var defaultSnapshot: SiteSettings? = null
+    @Synchronized fun invalidateCache() {
+        effectiveCache.clear()
+        siteSnapshot = null
+        defaultSnapshot = null
+    }
+    private val settingsListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+        if (key == null || key.startsWith("site_") ||
+            key in setOf("sites", "textsize", "ua", "images", "adblock")) invalidateCache()
+        if (key == null || key in pageLoadKeys) pageLoads.incrementAndGet()
+    }
+
+    // Settings that only take effect when the page is loaded again (document
+    // scripts, user agent, JavaScript and layout policy). Returning from the
+    // settings screens reloads the current page only when one of them changed.
+    private val pageLoadKeys = setOf(
+        "dnt", "gpc", "webrtc_off", "forcezoom", "expand_content", "font", "custom_fonts", "ua", "desktop_ua",
+        "custom_uas", "sites", "site_js", "site_desktop", "site_images_wifi"
+    )
+    private val pageLoads = java.util.concurrent.atomic.AtomicLong()
+    fun pageEpoch(): Long = pageLoads.get()
+
+    fun observe(settings: SharedPreferences) {
+        settings.registerOnSharedPreferenceChangeListener(settingsListener)
+    }
     private const val KEY_SITES = "sites"
-    private const val KEY_ALLOW_SSL = "allowssl"
 
     fun defaults(c: Context): SiteSettings {
         val p = c.zeroPrefs
         return SiteSettings(
-            textZoom = p.getInt("textsize", 100),
-            userAgent = p.getString("ua", "Default") ?: "Default",
-            desktop = p.getBoolean("site_desktop", false),
-            images = p.getBoolean("images", true),
-            adblock = p.getBoolean("adblock", true),
-            js = p.getBoolean("site_js", true),
-            cookies = p.getBoolean("site_cookies", true),
-            popups = p.getBoolean("site_popups", true),
-            openApp = p.getString("site_open_app", "Ask first") ?: "Ask first",
-            redirect = p.getBoolean("site_redirect", true),
-            microphone = p.getString("site_mic", "Ask first") ?: "Ask first",
-            camera = p.getString("site_cam", "Ask first") ?: "Ask first",
-            location = p.getString("site_loc", "Blocked") ?: "Blocked",
-            clipboard = p.getString("site_clip", "Allowed") ?: "Allowed",
-            goBackNoReload = p.getBoolean("site_goback", true)
+            textZoom = p.prefInt("textsize", 100).coerceIn(50, 200),
+            userAgent = p.prefString("ua", "Default"),
+            desktop = p.prefBool("site_desktop", false),
+            images = p.prefBool("images", true),
+            adblock = p.prefBool("adblock", true),
+            js = p.prefBool("site_js", true),
+            cookies = p.prefBool("site_cookies", true),
+            popups = normalizePopups(p.prefString("site_popups", "Ask first")),
+            imagesWifiOnly = p.prefBool("site_images_wifi", false),
+            openApp = normalizeTri(p.prefString("site_open_app", "Ask first")),
+            redirect = p.prefBool("site_redirect", true),
+            microphone = normalizeTri(p.prefString("site_mic", "Ask first")),
+            camera = normalizeTri(p.prefString("site_cam", "Ask first")),
+            location = normalizeTri(p.prefString("site_loc", "Block")),
+            clipboard = normalizeClipboard(p.prefString("site_clip", "Allow")),
+            protectedMedia = normalizeTri(p.prefString("site_drm", "Ask first")),
+            goBackNoReload = p.prefBool("site_goback", true)
         )
     }
 
-    private fun all(c: Context): JSONObject {
-        val raw = c.zeroPrefs.getString(KEY_SITES, "{}") ?: "{}"
-        return try { JSONObject(raw) } catch (_: Exception) { JSONObject() }
+    /** Parses a stored JSON object; if it is corrupt, salvages every intact
+     *  "key":{...} entry instead of dropping all site configuration, and
+     *  keeps the raw text under a backup key for inspection. */
+    internal fun parseObjectSalvage(c: Context, prefKey: String): JSONObject {
+        val raw = c.zeroPrefs.prefString(prefKey, "{}")
+        if (raw.isBlank()) return JSONObject()
+        try { return JSONObject(raw) } catch (_: Exception) {}
+        try {
+            if (!c.zeroPrefs.contains(prefKey + "_corrupt_backup")) {
+                c.zeroPrefs.edit().putString(prefKey + "_corrupt_backup", raw).apply()
+            }
+        } catch (_: Exception) {}
+        val out = JSONObject()
+        var i = 0
+        while (i < raw.length) {
+            val keyStart = raw.indexOf('"', i)
+            if (keyStart < 0) break
+            val keyEnd = raw.indexOf('"', keyStart + 1)
+            if (keyEnd < 0) break
+            val key = raw.substring(keyStart + 1, keyEnd)
+            var j = keyEnd + 1
+            while (j < raw.length && (raw[j].isWhitespace() || raw[j] == ':')) j++
+            if (j >= raw.length) break
+            if (raw[j] == '{') {
+                var depth = 0
+                var k = j
+                var inStr = false
+                var esc = false
+                while (k < raw.length) {
+                    val ch = raw[k]
+                    if (esc) esc = false
+                    else if (ch == '\\' && inStr) esc = true
+                    else if (ch == '"') inStr = !inStr
+                    else if (!inStr && ch == '{') depth++
+                    else if (!inStr && ch == '}') { depth--; if (depth == 0) { k++; break } }
+                    k++
+                }
+                try { out.put(key, JSONObject(raw.substring(j, k))) } catch (_: Exception) {}
+                i = k
+            } else if (raw[j] == '"') {
+                val vEnd = raw.indexOf('"', j + 1)
+                if (vEnd < 0) break
+                try { out.put(key, raw.substring(j + 1, vEnd)) } catch (_: Exception) {}
+                i = vEnd + 1
+            } else {
+                i = keyEnd + 1
+            }
+        }
+        return out
     }
+
+    private fun all(c: Context): JSONObject = parseObjectSalvage(c, KEY_SITES)
 
     private fun saveAll(c: Context, obj: JSONObject) {
         c.zeroPrefs.edit().putString(KEY_SITES, obj.toString()).apply()
+        invalidateCache()
     }
 
-    private fun override(c: Context, host: String): JSONObject? {
+    // Only readers share the parsed object. Edits start with a separate copy.
+    @Synchronized private fun override(c: Context, host: String): JSONObject? {
         if (host.isEmpty()) return null
-        val all = all(c)
-        return all.optJSONObject(host.lowercase())
+        val snapshot = siteSnapshot ?: all(c).also { siteSnapshot = it }
+        return snapshot.optJSONObject(normalizeHost(host))
     }
 
     fun hosts(c: Context): List<String> = all(c).keys().asSequence().sorted().toList()
 
     fun hasOverride(c: Context, host: String): Boolean = override(c, host) != null
 
-    fun effective(c: Context, host: String?): SiteSettings {
-        val base = defaults(c)
+    @Synchronized fun effective(c: Context, host: String?): SiteSettings {
+        val key = normalizeHost(host.orEmpty())
+        effectiveCache[key]?.let { return it }
+        if (effectiveCache.size >= 512) effectiveCache.clear()
+        return computeEffective(c, key).also { effectiveCache[key] = it }
+    }
+
+    private fun computeEffective(c: Context, host: String?): SiteSettings {
+        val base = defaultSnapshot ?: defaults(c).also { defaultSnapshot = it }
         if (host.isNullOrEmpty()) return base
         val o = override(c, host) ?: return base
         return base.copy(
-            textZoom = o.optInt("textZoom", base.textZoom),
+            textZoom = o.optInt("textZoom", base.textZoom).coerceIn(50, 200),
             userAgent = o.optString("userAgent", base.userAgent),
             desktop = o.optBoolean("desktop", base.desktop),
             images = o.optBoolean("images", base.images),
             adblock = o.optBoolean("adblock", base.adblock),
             js = o.optBoolean("js", base.js),
-            cookies = o.optBoolean("cookies", base.cookies),
-            popups = o.optBoolean("popups", base.popups),
-            openApp = o.optString("openApp", base.openApp),
+            cookies = base.cookies && o.optBoolean("cookies", true),
+            popups = if (o.has("popups")) normalizePopups(o.opt("popups")) else base.popups,
+            imagesWifiOnly = o.optBoolean("imagesWifiOnly", base.imagesWifiOnly),
+            openApp = normalizeTri(o.optString("openApp", base.openApp)),
             redirect = o.optBoolean("redirect", base.redirect),
-            microphone = o.optString("microphone", base.microphone),
-            camera = o.optString("camera", base.camera),
-            location = o.optString("location", base.location),
-            clipboard = o.optString("clipboard", base.clipboard),
+            microphone = normalizeTri(o.optString("microphone", base.microphone)),
+            camera = normalizeTri(o.optString("camera", base.camera)),
+            location = normalizeTri(o.optString("location", base.location)),
+            clipboard = normalizeClipboard(o.optString("clipboard", base.clipboard)),
+            protectedMedia = normalizeTri(o.optString("protectedMedia", base.protectedMedia)),
             goBackNoReload = o.optBoolean("goBackNoReload", base.goBackNoReload)
         )
     }
@@ -116,25 +274,29 @@ object SiteConfig {
         val p = c.zeroPrefs
         if (host.isNullOrEmpty()) {
             when (field) {
-                "textZoom" -> p.edit().putInt("textsize", value as Int).apply()
-                "userAgent" -> p.edit().putString("ua", value as String).apply()
-                "images" -> p.edit().putBoolean("images", value as Boolean).apply()
-                "adblock" -> p.edit().putBoolean("adblock", value as Boolean).apply()
-                "desktop" -> p.edit().putBoolean("site_desktop", value as Boolean).apply()
-                "js" -> p.edit().putBoolean("site_js", value as Boolean).apply()
-                "cookies" -> p.edit().putBoolean("site_cookies", value as Boolean).apply()
-                "popups" -> p.edit().putBoolean("site_popups", value as Boolean).apply()
-                "openApp" -> p.edit().putString("site_open_app", value as String).apply()
-                "redirect" -> p.edit().putBoolean("site_redirect", value as Boolean).apply()
-                "microphone" -> p.edit().putString("site_mic", value as String).apply()
-                "camera" -> p.edit().putString("site_cam", value as String).apply()
-                "location" -> p.edit().putString("site_loc", value as String).apply()
-                "clipboard" -> p.edit().putString("site_clip", value as String).apply()
-                "goBackNoReload" -> p.edit().putBoolean("site_goback", value as Boolean).apply()
+                "textZoom" -> p.edit().putInt("textsize", (value as? Number)?.toInt() ?: return).apply()
+                "userAgent" -> p.edit().putString("ua", value as? String ?: return).apply()
+                "images" -> p.edit().putBoolean("images", value as? Boolean ?: return).apply()
+                "adblock" -> p.edit().putBoolean("adblock", value as? Boolean ?: return).apply()
+                "desktop" -> p.edit().putBoolean("site_desktop", value as? Boolean ?: return).apply()
+                "js" -> p.edit().putBoolean("site_js", value as? Boolean ?: return).apply()
+                "cookies" -> p.edit().putBoolean("site_cookies", value as? Boolean ?: return).apply()
+                "popups" -> p.edit().putString("site_popups", value as? String ?: return).apply()
+                "imagesWifiOnly" -> p.edit().putBoolean("site_images_wifi", value as? Boolean ?: return).apply()
+                "openApp" -> p.edit().putString("site_open_app", value as? String ?: return).apply()
+                "redirect" -> p.edit().putBoolean("site_redirect", value as? Boolean ?: return).apply()
+                "microphone" -> p.edit().putString("site_mic", value as? String ?: return).apply()
+                "camera" -> p.edit().putString("site_cam", value as? String ?: return).apply()
+                "location" -> p.edit().putString("site_loc", value as? String ?: return).apply()
+                "clipboard" -> p.edit().putString("site_clip", value as? String ?: return).apply()
+                "protectedMedia" -> p.edit().putString("site_drm", value as? String ?: return).apply()
+                "goBackNoReload" -> p.edit().putBoolean("site_goback", value as? Boolean ?: return).apply()
             }
+            invalidateCache()
             return
         }
-        val key = host.lowercase()
+        val key = normalizeHost(host)
+        if (key.isEmpty()) return
         val all = all(c)
         val o = all.optJSONObject(key) ?: JSONObject()
         o.put(field, value)
@@ -142,28 +304,59 @@ object SiteConfig {
         saveAll(c, all)
     }
 
-    fun clear(c: Context, host: String) {
+    /** Creates an (empty) override entry so an added site shows in the list. */
+    fun ensureHost(c: Context, host: String) {
+        val key = normalizeHost(host)
+        if (key.isEmpty()) return
         val all = all(c)
-        all.remove(host.lowercase())
+        if (!all.has(key)) {
+            all.put(key, JSONObject())
+            saveAll(c, all)
+        }
+    }
+
+    /** Raw override value for one field, or null when the site follows defaults. */
+    fun overrideField(c: Context, host: String, field: String): Any? {
+        val o = override(c, host) ?: return null
+        return if (o.has(field)) o.opt(field) else null
+    }
+
+    fun removeField(c: Context, host: String, field: String) {
+        val key = normalizeHost(host)
+        val all = all(c)
+        val o = all.optJSONObject(key) ?: return
+        o.remove(field)
+        if (o.length() == 0) all.remove(key) else all.put(key, o)
         saveAll(c, all)
     }
 
-    fun desktopDefault(c: Context): Boolean = c.zeroPrefs.getBoolean("site_desktop", false)
-    fun allowSsl(c: Context): Boolean = c.zeroPrefs.getBoolean(KEY_ALLOW_SSL, false)
+    fun clear(c: Context, host: String) {
+        val all = all(c)
+        all.remove(normalizeHost(host))
+        saveAll(c, all)
+    }
+
+    private class UserAgentList(val raw: String, val values: LinkedHashMap<String, String>)
+    // Resolved on every navigation through userAgentString().
+    @Volatile private var userAgentList: UserAgentList? = null
 
     fun customUserAgents(c: Context): LinkedHashMap<String, String> {
+        val raw = c.zeroPrefs.prefString("custom_uas", "{}")
+        userAgentList?.takeIf { it.raw == raw }?.let { return LinkedHashMap(it.values) }
         val out = linkedMapOf<String, String>()
         try {
-            val o = JSONObject(c.zeroPrefs.getString("custom_uas", "{}") ?: "{}")
+            val o = parseObjectSalvage(c, "custom_uas")
             for (k in o.keys()) out[k] = o.optString(k)
         } catch (err: Exception) { ZLog.w("Settings", "Error in customUserAgents", err) }
-        return out
+        userAgentList = UserAgentList(raw, out)
+        return LinkedHashMap(out)
     }
 
     fun addCustomUserAgent(c: Context, name: String, ua: String) {
-        val o = try { JSONObject(c.zeroPrefs.getString("custom_uas", "{}") ?: "{}") } catch (_: Exception) { JSONObject() }
+        val o = parseObjectSalvage(c, "custom_uas")
         o.put(name, ua)
         c.zeroPrefs.edit().putString("custom_uas", o.toString()).apply()
+        userAgentList = null
     }
 
     fun allUserAgentNames(c: Context): List<String> = userAgents.keys.toList() + customUserAgents(c).keys.filter { it !in userAgents }
@@ -171,13 +364,13 @@ object SiteConfig {
     fun userAgentValue(c: Context, name: String): String? =
         if (userAgents.containsKey(name)) userAgents[name] else customUserAgents(c)[name]
 
-    fun userAgentString(c: Context, host: String?): String {
+    fun userAgentString(c: Context, host: String?, desktop: Boolean? = null): String {
         val s = effective(c, host)
         val p = c.zeroPrefs
         val mobile = s.userAgent.isEmpty() || s.userAgent == "Default" ||
             s.userAgent.startsWith("Android") || s.userAgent == "iPhone"
-        val name = if (s.desktop && mobile) {
-            (p.getString("desktop_ua", "Windows (Chrome)") ?: "Windows (Chrome)")
+        val name = if ((desktop ?: s.desktop) && mobile) {
+            (p.prefString("desktop_ua", "Windows (Chrome)"))
                 .let { if (it == "Default") "Windows (Chrome)" else it }
         } else s.userAgent.ifEmpty { "Default" }
         val preset = userAgentValue(c, name) ?: userAgentValue(c, "Default")

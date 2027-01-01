@@ -35,7 +35,7 @@ class AdBlockTest {
     }
 
     @Test fun eachSelectorGetsItsOwnRule() {
-        val css = engine("##.one\n##.two").cosmetic("https://site.test/", "site.test").first
+        val css = engine("##.one\n##.two").cosmetic("https://site.test/", "site.test")
         assertTrue(css.contains(".one{display:none!important}"))
         assertTrue(css.contains(".two{display:none!important}"))
     }
@@ -45,13 +45,13 @@ class AdBlockTest {
         assertTrue(type == ReqType.XHR)
     }
 
-    @Test fun badfilterWorksAcrossLists() {
+    @Test fun onlyAdblockPlusExceptionsOverrideOtherLists() {
         val b = EngineBuilder()
-        val list = "||a.test^"
-        val custom = "||a.test^\$badfilter"
-        b.scanBadFilters(list); b.scanBadFilters(custom)
-        b.parse(list); b.parse(custom)
-        assertFalse(b.build().blocks("https://a.test/x.js"))
+        b.parse("[Adblock Plus 2.0]\n||a.test^")
+        b.parse("||a.test^\$badfilter\n@@||a.test/x.js\$script,domain=site.test")
+        val e = b.build()
+        assertFalse(e.blocks("https://a.test/x.js"))
+        assertTrue(e.blocks("https://a.test/y.js"))
     }
 
     @Test fun duplicateRuleIsStoredOnce() {
