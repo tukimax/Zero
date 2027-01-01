@@ -489,7 +489,7 @@ internal fun ScreenActivity.siteEditorScreen(host: String?) {
         SiteConfig.set(this, host, "redirect", it == "Allowed")
     }
     chooseRow("Location", null, s.location, arrayOf("Ask first", "Allow", "Block")) { SiteConfig.set(this, host, "location", it) }
-    chooseRow("Protected media", "DRM-protected audio and video", null, s.protectedMedia, arrayOf("Ask first", "Allow", "Block")) {
+    chooseRow("Protected media", "DRM-protected audio and video", s.protectedMedia, arrayOf("Ask first", "Allow", "Block")) {
         SiteConfig.set(this, host, "protectedMedia", it)
     }
     header("Advanced")

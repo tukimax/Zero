@@ -2,6 +2,7 @@ package dev.zero.browser
 
 import android.Manifest
 import android.app.AlertDialog
+import android.content.Context
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
