@@ -167,7 +167,8 @@ val contextItems = listOf(
     "Picture mode" to R.drawable.i_image, "Page info" to R.drawable.i_info,
     "Mark as ad" to R.drawable.i_block, "Copy link text" to R.drawable.i_link,
     "Select text" to R.drawable.i_select, "Scan QR code" to R.drawable.i_qr,
-    "Copy link" to R.drawable.i_link, "Share" to R.drawable.i_share
+    "Copy link" to R.drawable.i_link, "Share" to R.drawable.i_share,
+    "More options" to R.drawable.i_menu, "Customize menu" to R.drawable.i_sliders
 )
 
 val contextDefaults: Map<String, Boolean> = mapOf(

@@ -140,6 +140,7 @@ internal fun MainActivity.updateChrome(url: String? = null) {
         }
         address.text = if (st.incognito) "Incognito • $text" else text
         lead.setImageResource(when {
+            progress.visibility == View.VISIBLE -> R.drawable.i_page
             st.insecure || st.failedNavigation || st.localPage || u.startsWith("http://") -> R.drawable.i_info
             u.startsWith("https://") && web.certificate != null -> R.drawable.i_shield
             else -> R.drawable.i_info

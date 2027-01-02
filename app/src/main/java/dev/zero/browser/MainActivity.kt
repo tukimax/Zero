@@ -161,7 +161,41 @@ class MainActivity : Activity() {
         applyToolbarLayout()
         applyChromeColors()
         address.setOnClickListener { if (currentWebOrNull() != null) openSearch() }
-        lead.setOnClickListener { currentWebOrNull()?.let { if (state(it).page) pageInfo() else openSearch() } }
+        address.setOnLongClickListener {
+            // Via: Copy link / Paste / Paste & Go pill without opening search.
+            val clip = (getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager)
+                .primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(this)?.toString()
+            val box = LinearLayout(this).apply {
+                background = round(-1, 28); setPadding(dp(10), dp(4), dp(10), dp(4))
+            }
+            lateinit var dlg: android.app.Dialog
+            fun item(text: String, enabled: Boolean, action: () -> Unit) {
+                box.addView(label(text, 14f).apply {
+                    gravity = Gravity.CENTER; setPadding(dp(16), dp(10), dp(16), dp(10))
+                    if (!enabled) alpha = .35f else setOnClickListener { dlg.dismiss(); action() }
+                })
+            }
+            item("Copy link", currentWebOrNull()?.let { state(it).page } == true) {
+                copyText(state(web).location(), "Link copied")
+            }
+            item("Paste", !clip.isNullOrEmpty()) { openSearch(clip) }
+            item("Paste & Go", !clip.isNullOrEmpty()) { clip?.let { open(it) } }
+            dlg = android.app.Dialog(this)
+            dlg.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE)
+            dlg.setContentView(box)
+            dlg.window?.setBackgroundDrawableResource(android.R.color.transparent)
+            dlg.window?.setGravity(Gravity.TOP or Gravity.START)
+            dlg.window?.attributes = dlg.window?.attributes?.apply { x = dp(8); y = dp(52) }
+            dlg.show()
+            true
+        }
+        lead.setOnClickListener { currentWebOrNull()?.let {
+            when {
+                !state(it).page -> openSearch()
+                progress.visibility == View.VISIBLE -> toggleReader()
+                else -> pageInfo()
+            }
+        } }
         reload.setOnClickListener { currentWebOrNull()?.let { if (state(it).page) reloadPage() else scanQr() } }
 
         incomingPending = savedInstanceState == null
@@ -334,7 +368,7 @@ class MainActivity : Activity() {
         pendingSavedTabs = emptyList()
         tabs.forEach { tab ->
             tab.history = null
-            tab.lastSnapshot = tab.snapshot
+            tab.retainOnlyCurrentSnapshot()
             tab.view?.clearHistory()
         }
         updateSnifferButton()
@@ -400,7 +434,7 @@ class MainActivity : Activity() {
             if (tab.page && !tab.localPage && needsCookieIsolation(host) != (w as ZeroWebView).noCookies) {
                 tab.pendingUrl = tab.savedAddress ?: tab.location().takeIf { siteUri(it) != null } ?: HOME_URL
                 tab.history = null
-                tab.lastSnapshot = null
+                tab.clearSnapshots()
                 val wasCurrent = w === web
                 disposeWeb(tab)
                 if (wasCurrent && !selectTab(tab)) closeTabs(listOf(tab))
@@ -615,6 +649,7 @@ class MainActivity : Activity() {
             findBar != null -> hideFindBar()
             fullscreen -> toggleFullscreen()
             state(web).pickerActive -> cancelPicker()
+            state(web).snapshot?.closeOnBack == true && tabs.size > 1 -> closeTabs(listOf(state(web)))
             !goBack() -> @Suppress("DEPRECATION") super.onBackPressed()
         }
     }

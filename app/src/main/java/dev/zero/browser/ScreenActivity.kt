@@ -206,6 +206,13 @@ class ScreenActivity : Activity() {
                     store.edit().remove("menu").remove("menu_added").apply(); changed = true; renderScreen()
                 }
             }, -2, dp(48))
+            "Site configuration" -> if (currentHost.isNotEmpty()) head.addView(label("RESET", 13f).apply {
+                setTextColor(0xFFC0392B.toInt()); setPadding(dp(8), 0, dp(12), 0); setOnClickListener {
+                    SiteConfig.clear(this@ScreenActivity, currentHost)
+                    store.edit().remove("site_enabled_$currentHost").apply()
+                    changed = true; renderScreen()
+                }
+            }, -2, dp(48))
             "Customize context menu" -> head.addView(label("RESET", 13f).apply {
                 setTextColor(0xFFC0392B.toInt()); setPadding(dp(8), 0, dp(12), 0); setOnClickListener {
                     store.edit().remove("ctxmenu").apply(); changed = true; renderScreen()
@@ -347,7 +354,8 @@ class ScreenActivity : Activity() {
             "Ad blocking" -> adblockScreen()
             "Custom filters" -> customFiltersScreen()
             "Filter subscriptions" -> subscriptionsScreen()
-            "Site configuration" -> siteConfigScreen()
+            "Site configuration" -> if (currentHost.isNotEmpty()) siteEditorScreen(currentHost)
+                else siteConfigScreen()
             "All sites" -> allSitesScreen()
             "Password manager" -> passwordManagerScreen()
             "Passwords" -> passwordsScreen()

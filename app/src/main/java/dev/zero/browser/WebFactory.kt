@@ -157,7 +157,9 @@ private fun MainActivity.intercept(w: ZeroWebView, request: WebResourceRequest):
     val pageUrl = popupSource ?: if (main) url else tab.snapshot?.originalUrl ?: tab.pageUrl
     val pageHost = popupSource?.let { Uri.parse(it).webHost } ?: if (main) host else tab.lastHost
     val type = AdBlock.classifyType(url, headers, main)
-    val blocked = pageHost.isNotEmpty() && SiteConfig.effective(this, pageHost).adblock &&
+    val bypass = main && tab.adblockBypassUrl == url
+    if (bypass) tab.adblockBypassUrl = null
+    val blocked = !bypass && pageHost.isNotEmpty() && SiteConfig.effective(this, pageHost).adblock &&
         AdBlock.isBlocked(url, host, pageUrl, pageHost, type, cache = !tab.incognito, popup = popupSource != null)
     if (!tab.incognito && tab.view === w && tab.historyEpoch == BrowsingData.historyEpoch) {
         NetLog.add(NetEntry(System.currentTimeMillis(), url, request.method ?: "GET", type, blocked,
@@ -307,6 +309,7 @@ internal fun MainActivity.createWeb(tab: TabState, noCookies: Boolean =
     }
     // Only answers with the token of a download the user started on this page.
     w.addJavascriptInterface(PageFileBridge(this, w), "ZeroPageFile")
+    w.addJavascriptInterface(VideoBridge(), "ZeroVideo")
     w.webViewClient = object : WebViewClient() {
         override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? =
             try { intercept(w, request) } catch (_: Exception) { denied() }
@@ -378,7 +381,7 @@ internal fun MainActivity.createWeb(tab: TabState, noCookies: Boolean =
             if (tab.userCertificate) view.clearSslPreferences()
             if (url == HOME_URL && tab.clearHistoryOnHome) {
                 tab.clearHistoryOnHome = false
-                tab.lastSnapshot = null
+                tab.clearSnapshots()
                 view.clearHistory()
             }
             if (webUri(url) != null) tab.popupSource = null
@@ -457,6 +460,19 @@ internal fun MainActivity.createWeb(tab: TabState, noCookies: Boolean =
             val scheme = uri.scheme?.lowercase().orEmpty()
             if (!request.isForMainFrame) {
                 return scheme !in setOf("https", "http", "about", "data", "blob")
+            }
+            if (scheme == "zero-blocked") {
+                activity.showBlockedPage(Uri.decode(url.removePrefix("zero-blocked:")))
+                return true
+            }
+            if (scheme == "zero-continue") {
+                val target = Uri.decode(url.removePrefix("zero-continue:"))
+                if (tab.localPage && siteUri(target) != null) {
+                    // The user explicitly chose to load this blocked URL once.
+                    tab.adblockBypassUrl = target
+                    view.loadUrl(target)
+                }
+                return true
             }
             if (scheme == "http" || scheme == "https") {
                 val destination = webUri(url) ?: return true
@@ -708,6 +724,8 @@ internal fun MainActivity.cancelUpload() {
 
 internal fun MainActivity.hideVideo() {
     if (video == null) return
+    // Before detaching: dropping a queued seek or rate must not drop the restore that follows.
+    VideoCommand.clear()
     detachVideoGestures()
     videoContainer?.let { (it.parent as? ViewGroup)?.removeView(it) }
     videoContainer = null

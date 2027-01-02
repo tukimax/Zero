@@ -84,6 +84,7 @@ internal fun MainActivity.refreshDocumentScripts(w: WebView) {
         } catch (_: RuntimeException) { ZLog.w("Scripts", "Unable to register document script") }
     }
     register(buildDocumentJs(), setOf("*"))
+    register(VIDEO_BRIDGE_JS, setOf("*"))
     // A syntax error in one script must not disable the privacy controls or other scripts.
     if (!state(w).incognito && !scriptHandlers[w].isNullOrEmpty()) for (s in Scripts.enabled(this)) {
         register(Scripts.wrapped(s), Scripts.origins(s))
@@ -248,3 +249,48 @@ internal fun MainActivity.injectPageTools(w: WebView, url: String) {
     }
 }
 
+/**
+ * The video a gesture acts on. A fullscreen iframe holds its video in its own frame,
+ * so there is nothing to act on in this document. A video whose rate was replaced
+ * comes first, so its restore finds it even when the page has several videos.
+ */
+internal const val VIDEO_FIND_JS = "function(){var f=document.fullscreenElement;if(f&&f.tagName==='IFRAME')return null;" +
+    "if(f&&f.tagName==='VIDEO')return f;var v=null,p=null,l=f?f.querySelectorAll('video'):[];" +
+    "if(!l.length)l=document.querySelectorAll('video');" +
+    "for(var i=0;i<l.length;i++){if(l[i].__zRate!==undefined)return l[i];if(v===null)v=l[i];" +
+    "if(p===null&&!l[i].paused&&l[i].getClientRects().length)p=l[i]}return p||v}"
+
+/** Undoes a "rate" command: stops keeping the boosted rate, then puts the page's own back. */
+internal const val VIDEO_RESTORE_JS = "function(v){v.__zBoost=undefined;" +
+    "if(v.__zWatch){v.removeEventListener('ratechange',v.__zWatch);v.__zWatch=null}" +
+    "if(v.__zRate!==undefined){v.playbackRate=v.__zRate;v.__zRate=undefined}}"
+
+/**
+ * Applies one VideoCommand to a video. A boosted rate is kept while it is held, for at most
+ * four rate changes of the page, so a player with its own speed control still wins; a
+ * watchdog restores the page's rate a minute later.
+ */
+internal const val VIDEO_APPLY_JS = "function(c,v){" +
+    "if(c.op==='seek'){v.currentTime=Math.max(0,v.currentTime+c.value);return}" +
+    "if(c.op==='restore'){($VIDEO_RESTORE_JS)(v);return}" +
+    "if(c.op==='rate'){if(v.__zRate===undefined)v.__zRate=v.playbackRate;v.__zBoost=c.value;v.__zKeep=4;" +
+    "if(!v.__zWatch){v.__zWatch=function(){if(v.__zBoost!==undefined&&v.playbackRate!==v.__zBoost&&v.__zKeep-->0)" +
+    "v.playbackRate=v.__zBoost};" +
+    "v.addEventListener('ratechange',v.__zWatch);" +
+    "setTimeout(function(){if(v.__zBoost!==undefined)($VIDEO_RESTORE_JS)(v)},60000)}" +
+    "v.playbackRate=c.value}}"
+
+/**
+ * Runs at document start in every frame. The top document receives each command through
+ * evaluateJavascript, so only child frames poll, and only while they hold the fullscreen
+ * element (or a rate they boosted that is still to be restored). Commands are JSON, never
+ * eval'ed, so a page CSP cannot block them.
+ */
+internal const val VIDEO_BRIDGE_JS = "(function(){if(window.__zeroVideo)return;window.__zeroVideo=1;if(window.top===window)return;" +
+    "var find=$VIDEO_FIND_JS,apply=$VIDEO_APPLY_JS,last=-1,boosted=false;" +
+    "setInterval(function(){try{if(!window.ZeroVideo)return;var v=null,fs=!!document.fullscreenElement;" +
+    "if(fs)v=find();else if(boosted){var l=document.querySelectorAll('video');" +
+    "for(var i=0;i<l.length;i++)if(l[i].__zRate!==undefined){v=l[i];break}if(!v)boosted=false}" +
+    "if(!v)return;var c=ZeroVideo.poll();if(!c)return;c=JSON.parse(c);if(!fs&&c.op!=='restore')return;" +
+    "if(c.id!==last){last=c.id;if(c.op==='rate')boosted=true;else if(c.op==='restore')boosted=false;apply(c,v)}" +
+    "ZeroVideo.ack(c.id)}catch(e){}},100)})()"

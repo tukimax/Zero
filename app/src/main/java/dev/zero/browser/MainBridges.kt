@@ -1,6 +1,7 @@
 package dev.zero.browser
 
 import android.app.AlertDialog
+import android.os.SystemClock
 import android.view.WindowManager
 import android.webkit.JavascriptInterface
 import android.webkit.WebView
@@ -174,4 +175,48 @@ internal class PassBridge(private val owner: MainActivity, private val w: ZeroWe
             pass == null || pass.length !in 1..16384) return
         owner.runOnUiThread { owner.handlePasswordFound(w, token, user.orEmpty(), pass) }
     }
+}
+
+
+/**
+ * One video command at a time. videoCommand() runs it in the top document itself and
+ * leaves it here for the frame that owns the fullscreen video, which reaches it through
+ * VideoBridge.poll() (WebView's bridge thread) and acknowledges it when applied.
+ */
+internal object VideoCommand {
+    const val SEEK = "seek"
+    const val RATE = "rate"
+    const val RESTORE = "restore"
+    // A command no frame applied in time is dropped, so it cannot fire on a video later.
+    private const val TTL = 1500L
+    private var nextId = 0
+    private var queued: String? = null
+    private var queuedId = 0
+    private var postedAt = 0L
+
+    /** UI thread. Returns the command as JSON for the top document. */
+    @Synchronized fun post(op: String, value: Double): JSONObject =
+        JSONObject().put("id", ++nextId).put("op", op).put("value", value).also {
+            queued = it.toString(); queuedId = nextId; postedAt = SystemClock.elapsedRealtime()
+        }
+
+    @Synchronized fun poll(): String {
+        val c = queued ?: return ""
+        if (SystemClock.elapsedRealtime() - postedAt > TTL) { queued = null; return "" }
+        return c
+    }
+
+    @Synchronized fun ack(id: Int) {
+        if (queuedId == id) queued = null
+    }
+
+    @Synchronized fun clear() { queued = null }
+}
+
+internal class VideoBridge {
+    @JavascriptInterface
+    fun poll(): String = VideoCommand.poll()
+
+    @JavascriptInterface
+    fun ack(id: Int) = VideoCommand.ack(id)
 }

@@ -56,7 +56,7 @@ private fun MainActivity.suggest(q: String, done: (List<String>) -> Unit): java.
     }, ready = done)
 }
 
-internal fun MainActivity.openSearch() {
+internal fun MainActivity.openSearch(prefill: String? = null) {
     val dialog = Dialog(this)
     dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
     val owner = web
@@ -124,6 +124,20 @@ internal fun MainActivity.openSearch() {
     row.addView(icon(R.drawable.i_forward) { go() }, dp(42), dp(46))
     content.addView(row)
     val suggestions = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+    fun suggestRow(iconRes: Int, text: String, fill: String, click: () -> Unit): View =
+        LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL; setPadding(dp(14), 0, dp(6), 0)
+            addView(ImageView(this@openSearch).apply {
+                setImageResource(iconRes); setPadding(dp(6), dp(6), dp(6), dp(6))
+            }, dp(36), dp(36))
+            addView(label(text, 14f).apply {
+                maxLines = 2; ellipsize = TextUtils.TruncateAt.END; setPadding(dp(10), 0, 0, 0)
+                setOnClickListener { click() }
+            }, LinearLayout.LayoutParams(0, -2, 1f))
+            addView(icon(R.drawable.i_fill) {
+                input.setText(fill); input.setSelection(input.length())
+            }, dp(42), dp(46))
+        }
     var generation = 0
     val debounce = Handler(Looper.getMainLooper())
     var pending: Runnable? = null
@@ -140,7 +154,7 @@ internal fun MainActivity.openSearch() {
             val t = s.toString()
             val gen = ++generation
             cancelRequests()
-            if (sources.isEmpty() || t.isBlank() || t == query || t == url || t.length > 2048) return
+            if (sources.isEmpty() || t.isBlank() || t.length > 2048) return
             val task = Runnable {
                 fun valid() = gen == generation && pageVisible && dialog.isShowing && isCurrent(owner, navigation)
                 if (!valid()) return@Runnable
@@ -173,21 +187,14 @@ internal fun MainActivity.openSearch() {
                 }) { (local, pastSearches) ->
                         if (!valid()) return@onIo
                         (local + openTabs).distinctBy { it.second }.take(6).forEach { (title, u) ->
-                            suggestions.addView(label("$title\n$u", 13f).apply {
-                                maxLines = 2; ellipsize = TextUtils.TruncateAt.END
-                                setOnClickListener { submit(u) }
-                            }, -1, dp(50))
+                            suggestions.addView(suggestRow(R.drawable.i_clock, "$title\n$u", u) { submit(u) }, -1, dp(54))
                         }
                         pastSearches.forEach { word ->
-                            suggestions.addView(label(word, 14f).apply {
-                                setOnClickListener { submitSearch(word) }
-                            }, -1, dp(44))
+                            suggestions.addView(suggestRow(R.drawable.i_clock, word, word) { submitSearch(word) }, -1, dp(50))
                         }
                         if ("Search engine" in sources) remoteRequest = suggest(t) { words ->
                             if (valid()) words.forEach { word ->
-                                suggestions.addView(label(word, 14f).apply {
-                                    setOnClickListener { submitSearch(word) }
-                                }, -1, dp(44))
+                                suggestions.addView(suggestRow(R.drawable.i_search, word, word) { submitSearch(word) }, -1, dp(50))
                             }
                         }
                 }
@@ -199,7 +206,10 @@ internal fun MainActivity.openSearch() {
         override fun onTextChanged(s: CharSequence, a: Int, b: Int, c: Int) {}
     })
     if (page) {
-        val current = LinearLayout(this)
+        val current = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(dp(14), 0, dp(6), 0) }
+        current.addView(ImageView(this).apply {
+            setImageResource(R.drawable.i_clock); setPadding(dp(6), dp(6), dp(6), dp(6))
+        }, dp(36), dp(36))
         current.addView(label("${tab.title}\n$url", 13f).apply {
             maxLines = 2; ellipsize = TextUtils.TruncateAt.END
             setOnClickListener { dialog.dismiss() }
@@ -219,7 +229,7 @@ internal fun MainActivity.openSearch() {
         })
         setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE or WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
     }
-    input.setText(query); input.requestFocus(); input.selectAll()
+    input.setText(prefill ?: query); input.requestFocus(); if (prefill == null) input.selectAll() else input.setSelection(input.length())
     showTabDialog(owner, dialog) {
         generation++
         cancelRequests()

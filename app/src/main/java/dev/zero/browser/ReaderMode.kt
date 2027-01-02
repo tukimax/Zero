@@ -30,10 +30,10 @@ internal fun MainActivity.doReader() {
     val navigation = st.navigation
     val extract = """
         (function(){try{
-          var scores=new Map(),ps=document.getElementsByTagName('p'),best=null,score=0;
-          for(var i=0;i<ps.length&&i<2000;i++){
+          var scores=new Map(),ps=document.querySelectorAll('p,div,li,td,article,section,blockquote,pre,h1,h2,h3,h4'),best=null,score=0;
+          for(var i=0;i<ps.length&&i<8000;i++){
             var p=ps[i],len=(p.textContent||'').trim().length;
-            if(len<32||p.closest('form,nav,footer,aside,[hidden]')) continue;
+            if(len<24||p.children.length>8||p.closest('form,nav,footer,aside,header,[hidden]')) continue;
             var parent=p.parentElement;
             for(var depth=0;parent&&depth<5;depth++,parent=parent.parentElement){
               var n=(scores.get(parent)||0)+len/(depth+1);
@@ -41,10 +41,12 @@ internal fun MainActivity.doReader() {
               if(n>score){score=n;best=parent;}
             }
           }
-          var root=best||document.querySelector('article,main,[role=main]');
+          var root=best||document.querySelector('article,main,[role=main]')||document.body;
+          while(root&&root!==document.body&&root.parentElement&&(root.textContent||'').trim().length<((document.body.textContent||'').trim().length*0.6))root=root.parentElement;
           if(!root||(root.textContent||'').trim().length<150||root.innerHTML.length>600000)return null;
           var copy=root.cloneNode(true);
           copy.querySelectorAll('script,style,link,base,meta,form,input,textarea,iframe,object,embed,svg,nav,footer,aside,[hidden]').forEach(function(el){el.remove()});
+          copy.querySelectorAll('img,picture,figure,video').forEach(function(el){el.remove()});
           var author=document.querySelector('meta[name=author]');
           return [(document.title||'').slice(0,2048),(author&&author.content||'').slice(0,512),
             copy.innerHTML,(copy.textContent||'').slice(0,100000)];

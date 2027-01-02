@@ -135,7 +135,7 @@ internal fun MainActivity.parkInactiveTabs(limit: Int) {
             tab.title = "Saved page"
             tab.leaveLocalPage()
         }
-        tab.lastSnapshot = tab.snapshot
+        tab.retainOnlyCurrentSnapshot()
     }
     // Do not accumulate unbounded serialized back/forward lists either.
     tabs.filter { it.history != null }.sortedByDescending { it.lastAccess }
@@ -145,7 +145,7 @@ internal fun MainActivity.parkInactiveTabs(limit: Int) {
         val snapshot = tab.snapshot ?: continue
         val bytes = snapshot.body.size + (snapshot.readerText?.length ?: 0) * 2
         if (bytes <= budget) budget -= bytes else {
-            tab.lastSnapshot = null
+            tab.clearSnapshots()
             tab.leaveLocalPage()
             if (tab.pendingUrl == HOME_URL) {
                 tab.page = false
@@ -193,7 +193,7 @@ internal fun MainActivity.rendererGone(w: WebView) {
     disposeWeb(tab, rendererGone = true)
     tab.history = null
     tab.leaveLocalPage()
-    tab.lastSnapshot = null
+    tab.clearSnapshots()
     tab.pendingUrl = if (active) HOME_URL else retry ?: HOME_URL
     if (!active || isFinishing || isDestroyed) return
     // Do not automatically re-enter a page which may have crashed the renderer.
@@ -277,7 +277,7 @@ internal fun MainActivity.closeTabs(closing: List<TabState>) {
         disposeWeb(it)
         it.history = null
         it.snapshot = null
-        it.lastSnapshot = null
+        it.clearSnapshots()
     }
     if (closing.any { it.incognito } && tabs.none { it.incognito }) PrivateBrowsing.end()
     when {
@@ -464,7 +464,7 @@ internal fun MainActivity.loadSnapshot(w: WebView, snapshot: PageSnapshot) {
     tab.failedNavigation = false
     tab.page = true
     tab.snapshot = snapshot
-    tab.lastSnapshot = snapshot
+    tab.retainSnapshot(snapshot)
     tab.insecure = true
     tab.passToken = null
     tab.pickerActive = false

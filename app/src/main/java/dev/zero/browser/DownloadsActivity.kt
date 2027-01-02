@@ -380,10 +380,10 @@ class DownloadsActivity : Activity() {
         val cat = categoryOf(d)
         target.tag = d.path
         val res = when (cat) {
-            "Images" -> R.drawable.i_image
+            "Images" -> R.drawable.i_image_file
             "Video" -> R.drawable.i_music
-            "Archives" -> R.drawable.i_layers
-            "APK" -> R.drawable.i_download
+            "Archives" -> R.drawable.i_archive
+            "APK" -> R.drawable.i_apk
             else -> R.drawable.i_page
         }
         target.setImageResource(res)

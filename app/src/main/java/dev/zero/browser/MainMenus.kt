@@ -48,6 +48,7 @@ internal fun MainActivity.searchImageUrl(engine: String, image: String): String 
         "Bing" -> "https://www.bing.com/images/searchbyimage/upload?cbir=sbi&imgurl=$e"
         "TinEye" -> "https://tineye.com/search?url=$e"
         "Yandex" -> "https://yandex.com/images/search?rpt=imageview&url=$e"
+        "360 Search" -> "https://st.so.com/stu?a=selectImg&imgurl=$e"
         "Baidu" -> "https://graph.baidu.com/details?isfromtusoupc=1&tn=pc&carousel=0&image=$e"
         "SauceNAO" -> "https://saucenao.com/search.php?url=$e"
         "IQDB" -> "https://iqdb.org/?url=$e"
@@ -65,7 +66,13 @@ internal fun MainActivity.contextMenu(link: String?, image: String?) {
     val tab = state(owner)
     val pageUrl = if (tab.localPage) null else owner.url
     if (state(web).page) {
-        actions["Page info"] = { pageInfo() }
+        actions["Page info"] = {
+            // Via: Title / Page URL / Link URL dialog with OK.
+            val msg = "Title:\n${owner.title.orEmpty()}\n\nPage URL:\n${owner.url.orEmpty()}" +
+                if (link != null) "\n\nLink URL:\n$link" else ""
+            val dlg = whiteDialog("Page info", msg)
+            showTabDialog(owner, dlg)
+        }
         if (!tab.localPage && !tab.incognito && !tab.failedNavigation && tab.openingSavedId == null &&
             owner.settings.javaScriptEnabled) actions["Mark as ad"] = { startPicker() }
         if (owner.settings.javaScriptEnabled) actions["Picture mode"] = { showPageImages(image) }
@@ -96,30 +103,108 @@ internal fun MainActivity.contextMenu(link: String?, image: String?) {
         actions["Copy image"] = { copyText(image, "Image link copied") }
         actions["Share image"] = { shareText(image) }
         actions["Search by image"] = {
-            val e = prefs.prefString("image_search", "Google Lens")
-            newTab(searchImageUrl(e, image))
+            // Via: engine list submenu.
+            val engines = listOf("Google Lens", "Bing", "TinEye", "Yandex", "Baidu",
+                "360 Search", "SauceNAO", "IQDB", "3D IQDB", "WhatAnime", "Ascii2D")
+            val ebox = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL; background = round(-1, 20)
+                setPadding(dp(20), dp(16), dp(20), dp(10))
+            }
+            lateinit var edlg: Dialog
+            ebox.addView(label("Search by image", 15f).apply {
+                setTypeface(typeface, android.graphics.Typeface.BOLD); setPadding(0, 0, 0, dp(8))
+            })
+            engines.forEach { e ->
+                ebox.addView(label(e, 14.5f).apply {
+                    gravity = Gravity.CENTER_VERTICAL
+                    setOnClickListener {
+                        edlg.dismiss()
+                        prefs.edit().putString("image_search", e).apply()
+                        if (isCurrent(owner, navigation)) newTab(searchImageUrl(e, image))
+                    }
+                }, -1, dp(44))
+            }
+            edlg = Dialog(this)
+            edlg.requestWindowFeature(Window.FEATURE_NO_TITLE)
+            edlg.setContentView(ScrollView(this).apply { addView(ebox) })
+            edlg.window?.setBackgroundDrawableResource(android.R.color.transparent)
+            if (showTabDialog(owner, edlg)) {
+                edlg.window?.setLayout(dp(245), -2)
+                edlg.window?.setGravity(Gravity.TOP or Gravity.START)
+                edlg.window?.attributes = edlg.window?.attributes?.apply { x = dp(8); y = dp(56) }
+            }
         }
     }
     val box = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL; background = round(-1, 20); setPadding(0, dp(6), 0, dp(6))
     }
     lateinit var dialog: Dialog
-    enabledContextItems().forEach { (name, icon) ->
-        val action = actions[name]
+    // Via order; secondary items hide behind "More options".
+    val primary = listOf("Open in background", "Open in new tab", "View image",
+        "Download image", "Share image", "Search by image", "Picture mode",
+        "Page info", "Mark as ad", "Select text", "Scan QR code", "Copy link")
+    val secondary = listOf("Save image", "Copy image", "Copy link text", "Share", "Customize menu")
+    val icons = contextItems.toMap()
+    fun addItem(name: String) {
+        val action = when (name) {
+            "Customize menu" -> ({ startActivity(Intent(this, ScreenActivity::class.java)
+                .putExtra("title", "Customize context menu")) })
+            else -> actions[name]
+        }
         box.addView(label(name, 14.5f).apply {
-            setCompoundDrawablesRelativeWithIntrinsicBounds(icon, 0, 0, 0); compoundDrawablePadding = dp(16)
+            setPadding(dp(18), 0, dp(18), 0); gravity = Gravity.CENTER_VERTICAL
+            setCompoundDrawablesRelativeWithIntrinsicBounds(icons[name] ?: R.drawable.i_link, 0, 0, 0)
+            compoundDrawablePadding = dp(16)
             if (action == null) alpha = .35f else setOnClickListener {
                 dialog.dismiss()
                 if (isCurrent(owner, navigation)) action()
             }
-        }, -1, dp(44))
+        }, -1, dp(46))
     }
+    primary.filter { it in enabledContextItems().map { e -> e.first } }.forEach { addItem(it) }
+    var expanded = false
+    box.addView(label("More options", 14.5f).apply {
+        setPadding(dp(18), 0, dp(18), 0); gravity = Gravity.CENTER_VERTICAL
+        setCompoundDrawablesRelativeWithIntrinsicBounds(R.drawable.i_menu, 0, 0, 0)
+        compoundDrawablePadding = dp(16)
+        setOnClickListener {
+            if (!expanded) {
+                expanded = true
+                secondary.forEach { addItem(it) }
+                visibility = View.GONE
+            }
+        }
+    }, -1, dp(46))
     dialog = Dialog(this)
     dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
     dialog.setContentView(ScrollView(this).apply { addView(box) })
     dialog.window?.setBackgroundDrawableResource(android.R.color.transparent)
     if (!showTabDialog(owner, dialog)) return
-    dialog.window?.setLayout(dp(245), -2)
+    dialog.window?.setLayout(dp(250), -2)
+    dialog.window?.setGravity(Gravity.TOP or Gravity.START)
+    dialog.window?.attributes = dialog.window?.attributes?.apply { x = dp(8); y = dp(56) }
+}
+
+internal fun MainActivity.whiteDialog(title: String, message: String): AlertDialog {
+    val box = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL; background = round(-1, 24)
+        setPadding(dp(22), dp(20), dp(22), dp(12))
+    }
+    lateinit var dlg: AlertDialog
+    box.addView(label(title, 16f).apply {
+        setTextColor(TEXT); setTypeface(typeface, android.graphics.Typeface.BOLD)
+        setPadding(0, 0, 0, dp(12))
+    })
+    box.addView(ScrollView(this).apply {
+        addView(label(message, 14f).apply { setTextColor(TEXT); setPadding(0, 0, 0, 0) })
+    }, LinearLayout.LayoutParams(-1, 0, 1f))
+    box.addView(label("OK", 14f).apply {
+        setTextColor(ACCENT); gravity = Gravity.END; setPadding(dp(16), dp(10), dp(4), dp(6))
+        setOnClickListener { dlg.dismiss() }
+    })
+    dlg = AlertDialog.Builder(this).setView(box).create()
+    dlg.window?.setBackgroundDrawableResource(android.R.color.transparent)
+    return dlg
 }
 
 internal fun MainActivity.pageInfo() {
@@ -127,37 +212,127 @@ internal fun MainActivity.pageInfo() {
     val activity = this
     val owner = web
     val navigation = state(owner).navigation
-    val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(0, dp(12), 0, dp(12)) }
-    val title = web.title.orEmpty().take(1024)
+    val host = currentHost()
     val url = state(owner).location()
-    box.addView(label("$title\n$url", 14f).apply { maxLines = 4 }, -1, -2)
+    val box = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL; background = round(-1, 24)
+        setPadding(dp(20), dp(16), dp(20), dp(12))
+    }
+    lateinit var dialog: Dialog
+    val head = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
+    head.addView(LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        addView(label(owner.title.orEmpty().take(200), 15f).apply { setTextColor(TEXT) })
+        addView(label(url, 13f).apply { setTextColor(0xFF2E7D32.toInt()) })
+    }, LinearLayout.LayoutParams(0, -2, 1f))
+    head.addView(icon(R.drawable.i_clock) {
+        dialog.dismiss(); library("History")
+    }, dp(40), dp(40))
+    head.addView(icon(R.drawable.i_qr_code) {
+        dialog.dismiss(); showQr(url)
+    }, dp(40), dp(40))
+    box.addView(head)
     fun link(name: String, onClick: () -> Unit) {
         box.addView(label(name, 13.5f).apply {
-            setTextColor(ACCENT)
-            setOnClickListener { if (isCurrent(owner, navigation)) onClick() }
-        }, -1, dp(46))
+            setTextColor(ACCENT); gravity = Gravity.CENTER_VERTICAL
+            setOnClickListener { dialog.dismiss(); if (isCurrent(owner, navigation)) onClick() }
+        }, -1, dp(44))
     }
     if (!state(owner).localPage) link("View certificate") {
-        val text = web.certificate?.let { "Issued to: ${it.issuedTo.cName}\nIssued by: ${it.issuedBy.cName}\nValid until: ${it.validNotAfterDate}" }
-            ?: "No certificate information"
-        showTabDialog(owner, AlertDialog.Builder(activity).setTitle("Certificate").setMessage(text).create())
-    }
-    if (!state(owner).localPage && !state(owner).failedNavigation && !state(owner).insecure &&
-        siteUri(url, true) != null) link("View cookies") {
-        val manager = try { cookieManagerFor(owner) } catch (_: Exception) { return@link }
-        onIo(work = { manager.getCookie(url)?.take(32768) ?: "No cookies" }) { text ->
-            if (!pageVisible || !isCurrent(owner, navigation) || owner.url != url || state(owner).insecure) return@onIo
-            val dialog = AlertDialog.Builder(activity).setTitle("Cookies").setMessage(text).create().apply {
-                window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-            }
-            showTabDialog(owner, dialog)
+        val cert = owner.certificate
+        val base = if (cert == null) "No certificate information" else buildString {
+            append("Common Name (CN)\n${cert.issuedTo.cName}\n")
+            append("Organization (O)\n${cert.issuedTo.oName.ifEmpty { "-" }}\n")
+            append("Organizational Unit (OU)\n${cert.issuedTo.uName.ifEmpty { "-" }}\n\n")
+            append("ISSUED BY\nCommon Name (CN)\n${cert.issuedBy.cName}\n")
+            append("Organization (O)\n${cert.issuedBy.oName.ifEmpty { "-" }}\n\n")
+            append("VALIDITY PERIOD\nIssued On\n${cert.validNotBeforeDate}\n")
+            append("Expires On\n${cert.validNotAfterDate}")
+        }
+        // WebView does not expose fingerprints; fetch the leaf cert over TLS.
+        onIo(work = {
+            if (host.isEmpty()) return@onIo base
+            try {
+                val factory = javax.net.ssl.SSLSocketFactory.getDefault() as javax.net.ssl.SSLSocketFactory
+                (factory.createSocket(host, 443) as javax.net.ssl.SSLSocket).use { socket ->
+                    socket.soTimeout = 6000
+                    socket.startHandshake()
+                    val leaf = socket.session.peerCertificates.firstOrNull()
+                        as? java.security.cert.X509Certificate ?: return@onIo base
+                    fun hex(bytes: ByteArray) = java.security.MessageDigest.getInstance("SHA-256")
+                        .digest(bytes).joinToString("") { "%02X".format(it) }
+                    base + "\n\nSHA-256 FINGERPRINTS\nCertificate\n" + hex(leaf.encoded) +
+                        "\nPublic Key\n" + hex(leaf.publicKey.encoded)
+                }
+            } catch (_: Exception) { base }
+        }) { text ->
+            if (pageVisible && isCurrent(owner, navigation))
+                showTabDialog(owner, whiteDialog("Certificate information", text))
         }
     }
-    if (!state(owner).incognito && !state(owner).localPage) link("Site settings") {
-        val h = currentHost()
-        if (h.isNotEmpty()) startActivityForResult(Intent(this, ScreenActivity::class.java).putExtra("title", "Site: $h").putExtra("host", h), 4)
+    if (!state(owner).localPage && siteUri(url, true) != null) link("View Cookies") {
+        val manager = try { cookieManagerFor(owner) } catch (_: Exception) { return@link }
+        onIo(work = { manager.getCookie(url)?.take(32768) ?: "No Cookies." }) { text ->
+            if (!pageVisible || !isCurrent(owner, navigation)) return@onIo
+            val dlg = whiteDialog("Cookies for $host", text.ifEmpty { "No Cookies." }).apply {
+                window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+            }
+            showTabDialog(owner, dlg)
+        }
     }
-    sheet(box).window?.setGravity(Gravity.TOP)
+    if (!state(owner).incognito && !state(owner).localPage && host.isNotEmpty())
+        link("Site configuration") {
+            startActivityForResult(Intent(this, ScreenActivity::class.java)
+                .putExtra("title", "Site configuration").putExtra("host", host), 4)
+        }
+    link(if (state(owner).reader) "Hide reader" else "Show reader") { toggleReader() }
+    dialog = Dialog(this)
+    dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
+    dialog.setContentView(box)
+    dialog.window?.setBackgroundDrawableResource(android.R.color.transparent)
+    if (!showTabDialog(owner, dialog)) return
+    dialog.window?.setLayout(-1, -2)
+    dialog.window?.setGravity(Gravity.TOP)
+    dialog.window?.attributes = dialog.window?.attributes?.apply { y = dp(48) }
+}
+
+internal fun MainActivity.showQr(url: String) {
+    val bmp = try {
+        val matrix = com.google.zxing.qrcode.QRCodeWriter()
+            .encode(url, com.google.zxing.BarcodeFormat.QR_CODE, 640, 640)
+        Bitmap.createBitmap(640, 640, Bitmap.Config.ARGB_8888).apply {
+            for (x in 0 until 640) for (y in 0 until 640)
+                setPixel(x, y, if (matrix.get(x, y)) android.graphics.Color.BLACK else android.graphics.Color.WHITE)
+        }
+    } catch (_: Exception) { toast("Cannot create QR code"); return }
+    val box = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL
+        background = round(-1, 24); setPadding(dp(20), dp(20), dp(20), dp(12))
+    }
+    box.addView(ImageView(this).apply { setImageBitmap(bmp) }, dp(260), dp(260))
+    lateinit var dlg: Dialog
+    box.addView(label("Save image", 14f).apply {
+        setTextColor(ACCENT); gravity = Gravity.CENTER
+        setOnClickListener {
+            dlg.dismiss()
+            onIo(work = {
+                val values = android.content.ContentValues().apply {
+                    put(android.provider.MediaStore.Images.Media.DISPLAY_NAME, "zero-qr.png")
+                    put(android.provider.MediaStore.Images.Media.MIME_TYPE, "image/png")
+                }
+                val uri = contentResolver.insert(
+                    android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
+                uri?.let { contentResolver.openOutputStream(it)?.use { out ->
+                    bmp.compress(Bitmap.CompressFormat.PNG, 100, out) } }
+                uri != null
+            }) { ok -> toast(if (ok) "Saved" else "Save failed") }
+        }
+    }, -1, dp(44))
+    dlg = Dialog(this)
+    dlg.requestWindowFeature(Window.FEATURE_NO_TITLE)
+    dlg.setContentView(box)
+    dlg.window?.setBackgroundDrawableResource(android.R.color.transparent)
+    dlg.show()
 }
 
 internal fun MainActivity.showTabs() {
@@ -293,7 +468,7 @@ private fun MainActivity.showMenuContent(existingBookmark: Entry?) {
     actions["Full-screen"] = { toggleFullscreen() }
     actions["Show images"] = { toggleImages() }
     actions["User-agent"] = { screen("User-agent") }
-    if (!state(web).incognito) actions["Network log"] = { screen("Network log") }
+    if (!state(web).incognito) actions["Network log"] = { showNetworkLogTab() }
     actions["Scan QR code"] = { scanQr() }
     actions["Add to home screen"] = if (page && tab.sourceUrl == null) { { addToHomeScreen() } } else null
     actions["Read aloud"] = if (tab.reader || scriptable) { { readAloud() } } else null
@@ -639,4 +814,42 @@ private fun MainActivity.editFavorite(entry: Entry) {
     dialog.window?.setBackgroundDrawable(round(-1, 24))
     if (!showTabDialog(owner, dialog) { if (pendingIconPick?.target === image) pendingIconPick = null }) return
     dialog.getButton(AlertDialog.BUTTON_NEUTRAL)?.setTextColor(0xFFB3303A.toInt())
+}
+
+
+internal fun MainActivity.showNetworkLogTab() {
+    val df = java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.US)
+    fun esc(u: String) = u.replace("&", "&amp;").replace("<", "&lt;").replace("\"", "&quot;")
+    val rows = NetLog.all().joinToString("") { e ->
+        val ext = android.net.Uri.parse(e.url).path.orEmpty().substringAfterLast('.', "").lowercase()
+        val badge = if (ext.isNotEmpty() && ext.length <= 5) "<span class=t>$ext</span>" else ""
+        val cls = if (e.blocked) " class=blocked" else ""
+        val href = if (e.blocked) "zero-blocked:" + android.net.Uri.encode(e.url) else esc(e.url)
+        "<div$cls><div class=top>${df.format(java.util.Date(e.time))} " +
+            "<span class=${if (e.blocked) "b" else "l"}>${if (e.blocked) "block" else "load"}</span> $badge</div>" +
+            "<a href=\"$href\">${esc(e.url)}</a></div>"
+    }
+    val html = "<!doctype html><html><head><meta name=viewport content='width=device-width,initial-scale=1'>" +
+        "<title>Network log</title><style>body{font-family:sans-serif;margin:0;padding:12px;color:#222}" +
+        "div{margin:0 0 18px;word-break:break-all}a{color:#222;text-decoration:none;font-size:15px}" +
+        ".blocked{opacity:.45}.top{font-size:14px;margin-bottom:4px}" +
+        ".l,.b{background:#d98880;color:#fff;padding:1px 8px}.b{background:#e6b0aa}" +
+        ".t{background:#5b8def;color:#fff;padding:1px 8px}</style></head><body>$rows</body></html>"
+    newTab()
+    loadSnapshot(web, PageSnapshot("about:blank", html.toByteArray(), closeOnBack = true))
+}
+
+internal fun MainActivity.showBlockedPage(url: String) {
+    fun esc(u: String) = u.replace("&", "&amp;").replace("<", "&lt;")
+    val html = "<!doctype html><html><head><meta name=viewport content='width=device-width,initial-scale=1'>" +
+        "<style>body{font-family:sans-serif;text-align:center;padding:48px 24px;color:#222}" +
+        ".warn{font-size:110px;color:#e53935;line-height:1}code{display:block;background:#e8e8ee;" +
+        "padding:14px;margin:16px 0;word-break:break-all;text-align:left}" +
+        "a.btn{display:inline-block;background:#555;color:#fff;padding:14px 28px;border-radius:10px;" +
+        "text-decoration:none;margin-top:20px}</style></head><body>" +
+        "<div class=warn>&#9888;</div>" +
+        "<p>Zero has prevented the following page from loading:</p><code>${esc(url)}</code>" +
+        "<p>Because of the following filter:</p><code>|${esc(url)}</code>" +
+        "<a class=btn href=\"zero-continue:" + android.net.Uri.encode(url) + "\">Continue loading</a></body></html>"
+    loadSnapshot(web, PageSnapshot(url, html.toByteArray()))
 }

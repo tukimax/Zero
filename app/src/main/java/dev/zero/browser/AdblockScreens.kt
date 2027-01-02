@@ -454,6 +454,14 @@ internal fun ScreenActivity.chooseSiteSettingValue(def: SiteSettingDef, host: St
 
 internal fun ScreenActivity.siteEditorScreen(host: String?) {
     val s = SiteConfig.effective(this, host)
+    val enabled = host == null || store.prefBool("site_enabled_$host", true)
+    if (host != null) {
+        addRow("Enable site configuration for $host", null,
+            end = if (enabled) R.drawable.i_select_on else R.drawable.i_select_off) {
+            store.edit().putBoolean("site_enabled_$host", !enabled).apply()
+            changed = true; renderScreen()
+        }
+    }
     header("Content")
     val zoomLabels = TEXT_SIZES.map { "$it%" }.toTypedArray()
     chooseRow("Text size", null, "${s.textZoom}%", zoomLabels) { picked ->
@@ -510,6 +518,13 @@ internal fun ScreenActivity.siteEditorScreen(host: String?) {
     if (host != null && SiteConfig.hasOverride(this, host)) {
         addRow("Reset site settings", "Remove all overrides for $host") {
             SiteConfig.clear(this, host); changed = true; renderScreen()
+        }
+    }
+    if (host != null && !enabled) {
+        // Via: rows grey out while site configuration is disabled.
+        for (i in 1 until list.childCount) {
+            list.getChildAt(i).alpha = .45f
+            list.getChildAt(i).isEnabled = false
         }
     }
 }

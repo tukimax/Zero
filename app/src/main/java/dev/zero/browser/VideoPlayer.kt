@@ -2,6 +2,7 @@ package dev.zero.browser
 
 import android.content.pm.ActivityInfo
 import android.media.AudioManager
+import android.os.SystemClock
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
@@ -17,8 +18,25 @@ internal class VideoFrame(context: android.content.Context) : FrameLayout(contex
     var locked = false
     var chrome: android.widget.RelativeLayout? = null
     var toggleChrome: (() -> Unit)? = null
+    var hideChrome: (() -> Unit)? = null
+    // A tap that may be the second of a double-tap is never handed to a control button.
+    var mayDoubleTap: ((MotionEvent) -> Boolean)? = null
     private var claimed = false
     private var passThrough = false
+
+    // The page keeps the touch stream until a gesture claims it. It must then end
+    // with a cancel: an up would click the player, and the held down would reach
+    // WebView's long-press timeout.
+    private fun claim(downTime: Long, x: Float, y: Float) {
+        claimed = true
+        val cancel = MotionEvent.obtain(downTime, SystemClock.uptimeMillis(), MotionEvent.ACTION_CANCEL, x, y, 0)
+        try { super.dispatchTouchEvent(cancel) } finally { cancel.recycle() }
+    }
+
+    /** Claims the gesture outside dispatch, for a hold recognized with the finger at rest. */
+    fun claimGesture(downTime: Long, x: Float, y: Float) {
+        if (!claimed) claim(downTime, x, y)
+    }
 
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
         val listener = gestures ?: return super.dispatchTouchEvent(event)
@@ -26,7 +44,7 @@ internal class VideoFrame(context: android.content.Context) : FrameLayout(contex
             claimed = false
             val controls = chrome
             passThrough = !locked && event.y > height - context.dp(64)
-            if (controls != null && controls.visibility == VISIBLE) {
+            if (controls != null && controls.visibility == VISIBLE && mayDoubleTap?.invoke(event) != true) {
                 for (i in 0 until controls.childCount) {
                     val button = controls.getChildAt(i)
                     if (button.isClickable && button.visibility == VISIBLE &&
@@ -37,12 +55,7 @@ internal class VideoFrame(context: android.content.Context) : FrameLayout(contex
         }
         if (passThrough) return super.dispatchTouchEvent(event)
         if (locked) return true
-        if (listener(event) && !claimed) {
-            claimed = true
-            val cancel = MotionEvent.obtain(event)
-            cancel.action = MotionEvent.ACTION_CANCEL
-            try { super.dispatchTouchEvent(cancel) } finally { cancel.recycle() }
-        }
+        if (listener(event) && !claimed) claim(event.downTime, event.x, event.y)
         if (!claimed) super.dispatchTouchEvent(event)
         return true
     }
@@ -63,19 +76,23 @@ internal fun MainActivity.attachVideoGestures(container: VideoFrame) {
     var downX = 0f; var downY = 0f; var downAt = 0L
     var mode = 0 // 1 seek, 2 brightness, 3 volume, 4 hold-speed
     var startBrightness = 0f; var startVolume = 0; var seekSeconds = 0.0
-    var lastTapAt = 0L; var lastTapX = 0f
+    var lastTapAt = 0L; var lastTapX = 0f; var tapOpenedChrome = false
+    // Checked by the frame before it hands a tap to a control button.
+    container.mayDoubleTap = { e -> lastTapAt > 0 && e.eventTime - lastTapAt < 350 && prefs.prefBool("video_gesture_seek", true) }
     val holdRunnable = Runnable {
         if (videoContainer === container && container.isAttachedToWindow && mode == 0 &&
             !container.locked && !isInPictureInPictureMode && prefs.prefBool("video_gesture_hold", true)) {
             mode = 4
-            videoJs("v.__zeroSpeed=v.playbackRate;v.playbackRate=2")
+            // The finger may not move again before it lifts; take the touch from the page now.
+            container.claimGesture(downAt, downX, downY)
+            videoCommand(VideoCommand.RATE, 2.0)
             label.text = "Playing at increased speed\n2X"
             label.visibility = View.VISIBLE
         }
     }
     fun showLabel(text: String) { label.text = text; label.visibility = View.VISIBLE }
     val hideLabel = Runnable { if (mode == 0) label.visibility = View.GONE }
-    fun restoreSpeed() = videoJs("if(v.__zeroSpeed!==undefined){v.playbackRate=v.__zeroSpeed;delete v.__zeroSpeed}")
+    fun restoreSpeed() = videoCommand(VideoCommand.RESTORE)
     val maxVolume = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
     container.cleanup = {
         container.removeCallbacks(holdRunnable)
@@ -92,7 +109,7 @@ internal fun MainActivity.attachVideoGestures(container: VideoFrame) {
                 downX = e.x; downY = e.y; downAt = e.eventTime; mode = 0
                 startBrightness = window.attributes.screenBrightness.let { if (it < 0) 0.5f else it }
                 startVolume = audio.getStreamVolume(AudioManager.STREAM_MUSIC)
-                container.postDelayed(holdRunnable, 500)
+                container.postDelayed(holdRunnable, 350)
                 false
             }
             MotionEvent.ACTION_POINTER_DOWN -> {
@@ -103,7 +120,7 @@ internal fun MainActivity.attachVideoGestures(container: VideoFrame) {
             }
             MotionEvent.ACTION_MOVE -> {
                 val dx = e.x - downX; val dy = e.y - downY
-                if (mode == 0 && hypot(dx, dy) > dp(24)) {
+                if (mode == 0 && hypot(dx, dy) > dp(12)) {
                     container.removeCallbacks(holdRunnable)
                     mode = when {
                         abs(dx) > abs(dy) -> if (prefs.prefBool("video_gesture_seek", true)) 1 else -1
@@ -137,7 +154,7 @@ internal fun MainActivity.attachVideoGestures(container: VideoFrame) {
                 val released = e.actionMasked == MotionEvent.ACTION_UP
                 var consumed = mode > 0
                 when (mode) {
-                    1 -> if (released) videoJs("v.currentTime=Math.max(0,v.currentTime+($seekSeconds))")
+                    1 -> if (released) videoCommand(VideoCommand.SEEK, seekSeconds)
                     4 -> restoreSpeed()
                     0 -> if (released) {
                         val now = e.eventTime
@@ -145,11 +162,17 @@ internal fun MainActivity.attachVideoGestures(container: VideoFrame) {
                             if (lastTapAt > 0 && now - lastTapAt < 350 && abs(e.x - lastTapX) < w / 3 &&
                                 prefs.prefBool("video_gesture_seek", true)) {
                                 val delta = if (e.x < w / 2) -10 else 10
-                                videoJs("v.currentTime=Math.max(0,v.currentTime+($delta))")
+                                // The first tap of the pair opened the controls; a seek was meant, not them.
+                                if (tapOpenedChrome) container.hideChrome?.invoke()
+                                videoCommand(VideoCommand.SEEK, delta.toDouble())
                                 showLabel(if (delta > 0) "+10s" else "-10s")
                                 lastTapAt = 0
                                 consumed = true
-                            } else { lastTapAt = now; lastTapX = e.x; container.toggleChrome?.invoke() }
+                            } else {
+                                lastTapAt = now; lastTapX = e.x
+                                tapOpenedChrome = container.chrome?.visibility != View.VISIBLE
+                                container.toggleChrome?.invoke()
+                            }
                         }
                     }
                 }
@@ -164,12 +187,19 @@ internal fun MainActivity.attachVideoGestures(container: VideoFrame) {
     attachVideoChrome(container)
 }
 
-internal fun MainActivity.videoJs(code: String) {
+/**
+ * Sends a command to the fullscreen video. The top document runs it at once. A video
+ * in an iframe is out of reach of evaluateJavascript, so the same command waits in
+ * VideoCommand for the frame that owns the fullscreen element; see VIDEO_BRIDGE_JS.
+ */
+internal fun MainActivity.videoCommand(op: String, value: Double = 0.0) {
     try {
         val owner = currentWebForVideo ?: return
         if (currentWebOrNull() !== owner) return
+        val cmd = VideoCommand.post(op, value)
         owner.evaluateJavascript(
-            "(function(){var f=document.fullscreenElement;var v=f&&f.tagName==='VIDEO'?f:(f||document).querySelector('video');if(v){$code}})()", null)
+            "(function(){try{var v=($VIDEO_FIND_JS)();if(!v)return false;($VIDEO_APPLY_JS)($cmd,v);return true}catch(e){return false}})()"
+        ) { applied -> if (applied == "true") VideoCommand.ack(cmd.optInt("id")) }
     } catch (_: Exception) {}
 }
 
@@ -179,6 +209,8 @@ internal fun MainActivity.detachVideoGestures() {
         gestures = null
         cleanup = null
         toggleChrome = null
+        hideChrome = null
+        mayDoubleTap = null
     }
     if (!isFinishing && !isDestroyed) applyOrientation()
 }
@@ -281,4 +313,5 @@ private fun MainActivity.attachVideoChrome(container: VideoFrame) {
         chrome.removeCallbacks(hide)
         if (chrome.visibility == View.VISIBLE) chrome.postDelayed(hide, 4000)
     }
+    container.hideChrome = { chrome.removeCallbacks(hide); chrome.visibility = View.GONE }
 }

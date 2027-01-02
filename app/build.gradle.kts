@@ -23,7 +23,7 @@ android {
     defaultConfig {
         applicationId = "dev.zero.browser"
         minSdk = 24; targetSdk = 35
-        versionCode = 17; versionName = "0.5.0"
+        versionCode = 84; versionName = "0.10.17"
     }
     signingConfigs {
         create("release") {

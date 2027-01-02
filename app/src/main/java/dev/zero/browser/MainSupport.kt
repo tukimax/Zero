@@ -15,7 +15,8 @@ internal class PageSnapshot(
     val body: ByteArray,
     val savedId: Long? = null,
     val readerText: String? = null,
-    val source: Boolean = false
+    val source: Boolean = false,
+    val closeOnBack: Boolean = false
 ) {
     val address = "${HOME_URL}snapshot/${UUID.randomUUID()}"
 }
@@ -36,6 +37,7 @@ internal class TabState(val incognito: Boolean = false, var pendingUrl: String? 
     var finishedNavigation = -1L
     var failedNavigation = false
     var returnToCaller = false
+    @Volatile var adblockBypassUrl: String? = null
     var popup = false
     @Volatile var popupSource: String? = null
     var historyNoCookies = false
@@ -49,7 +51,8 @@ internal class TabState(val incognito: Boolean = false, var pendingUrl: String? 
     var skipAutoTranslate = false
     @Volatile var page = pendingUrl != null && pendingUrl != HOME_URL
     @Volatile var snapshot: PageSnapshot? = null
-    @Volatile var lastSnapshot: PageSnapshot? = null
+    // Recent local pages (log -> warning -> back) stay reachable in history.
+    @Volatile var snapshots: List<PageSnapshot> = emptyList()
     val localPage get() = snapshot != null
     val readerText get() = snapshot?.readerText
     val reader get() = readerText != null
@@ -92,7 +95,19 @@ internal class TabState(val incognito: Boolean = false, var pendingUrl: String? 
         ?: snapshot?.originalUrl ?: pendingUrl ?: view?.url ?: pageUrl
 
     fun snapshotFor(url: String): PageSnapshot? =
-        lastSnapshot?.takeIf { it.address == url.substringBefore('#') }
+        snapshots.lastOrNull { it.address == url.substringBefore('#') }
+
+    fun retainSnapshot(s: PageSnapshot) {
+        snapshots = (snapshots.filter { it.address != s.address } + s).takeLast(4)
+    }
+
+    fun retainOnlyCurrentSnapshot() {
+        snapshots = listOfNotNull(snapshot)
+    }
+
+    fun clearSnapshots() {
+        snapshots = emptyList()
+    }
 
     fun beginNavigation(sameDocument: Boolean = false): Long {
         val wasFinished = sameDocument && finishedNavigation == navigation

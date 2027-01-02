@@ -422,10 +422,14 @@ internal fun MainActivity.showPageImages(highlight: String? = null) {
             if (!valid()) return@onIo
             if (highlight != null && urls.remove(highlight)) urls.add(0, highlight)
             if (urls.isEmpty()) { toast("No images found on this page"); return@onIo }
-            val items = urls.map { it.substringAfterLast('/').substringBefore('?').ifEmpty { it }.take(256) }.toTypedArray()
-            val dialog = AlertDialog.Builder(this).setTitle("Picture mode (${urls.size} images)")
-                .setItems(items) { _, i -> if (isCurrent(target, navigation)) newTab(urls[i]) }.setNegativeButton("Close", null).create()
-            showTabDialog(target, dialog)
+            // Via: new tab showing every page image full-width.
+            val esc = { u: String -> u.replace("&", "&amp;").replace("\"", "&quot;") }
+            val html = "<!doctype html><html><head><meta name=viewport content='width=device-width,initial-scale=1'>" +
+                "<title>${esc(target.title.orEmpty())}</title>" +
+                "<style>body{margin:0;background:#f2f4f8}img{display:block;width:100%;height:auto;margin:0 auto 4px}</style>" +
+                "</head><body>" + urls.joinToString("") { "<img src=\"${esc(it)}\">" } + "</body></html>"
+            newTab()
+            loadSnapshot(web, PageSnapshot(target.url ?: "about:blank", html.toByteArray(), closeOnBack = true))
         }
     }
 }
